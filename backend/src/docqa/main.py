@@ -8,8 +8,10 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI, Request, Response
 
-from docqa.api import auth, documents, health, search
+from docqa.api import auth, conversations, documents, health, search
+from docqa.api.errors import handle_llm_error
 from docqa.config import (
+    AnsweringSettings,
     AuthSettings,
     DatabaseSettings,
     EmbeddingSettings,
@@ -19,6 +21,7 @@ from docqa.config import (
     StorageSettings,
 )
 from docqa.container import Container, open_container
+from docqa.llm.base import LLMError
 from docqa.logging import configure_logging
 
 log = structlog.get_logger()
@@ -64,11 +67,12 @@ def create_app() -> FastAPI:
     # Read here and not in lifespan, so that a missing variable stops the process at once.
     database, storage = DatabaseSettings(), StorageSettings()
     queue, auth_settings, embedding = QueueSettings(), AuthSettings(), EmbeddingSettings()
+    answering = AnsweringSettings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with open_container(
-            settings, database, storage, queue, auth_settings, embedding
+            settings, database, storage, queue, auth_settings, embedding, answering
         ) as container:
             app.state.container = container
             log.info("startup", llm_provider=settings.llm.provider, llm_model=settings.llm.model)
@@ -81,7 +85,9 @@ def create_app() -> FastAPI:
 
 def _configure(app: FastAPI) -> None:
     app.middleware("http")(log_requests)
+    app.add_exception_handler(LLMError, handle_llm_error)
     app.include_router(health.router)
     app.include_router(auth.router, prefix="/api")
     app.include_router(documents.router, prefix="/api")
     app.include_router(search.router, prefix="/api")
+    app.include_router(conversations.router, prefix="/api")

@@ -1,0 +1,56 @@
+"""A whole conversation through the running compose stack, including the real model."""
+
+import json
+from collections.abc import Iterator
+from typing import Any
+
+import httpx
+import pytest
+
+from tests.files import make_pdf
+from tests.stack_client import new_user, upload_and_wait
+
+pytestmark = pytest.mark.stack
+
+
+@pytest.fixture
+def client() -> Iterator[httpx.Client]:
+    with new_user() as http:
+        if http.get("/readyz").json()["llm"] != "up":
+            pytest.skip("The LLM server is not running")
+        yield http
+
+
+def ask(client: httpx.Client, url: str, question: str) -> list[tuple[str, Any]]:
+    events, name = [], ""
+    with client.stream("POST", f"{url}/questions", json={"question": question}) as response:
+        assert response.status_code == 200
+        for line in response.iter_lines():
+            if line.startswith("event: "):
+                name = line.removeprefix("event: ")
+            elif line.startswith("data: "):
+                events.append((name, json.loads(line.removeprefix("data: "))))
+    return events
+
+
+def test_a_conversation_with_a_follow_up(client: httpx.Client) -> None:
+    manual = make_pdf("The X200 pump weighs 14 kg.", "The X200 pump has a 24 month warranty.")
+    document = upload_and_wait(client, "manual.pdf", manual)
+    url = f"/api/conversations/{client.post('/api/conversations').json()['id']}"
+
+    events = ask(client, url, "How long is the warranty of the X200 pump?")
+    names = [name for name, _ in events]
+    assert (names[0], names[-1], set(names[1:-1])) == ("start", "done", {"text"})
+    assert [c["page_number"] for c in events[0][1]["citations"]] == [2]
+    assert "24" in events[-1][1]["answer"]
+
+    follow_up = ask(client, url, "And how heavy is it?")
+    assert "X200" in follow_up[0][1]["standalone_question"]
+    [citation] = follow_up[0][1]["citations"]
+    assert (citation["document_id"], citation["page_number"]) == (document["id"], 1)
+
+    unknown = ask(client, url, "Who is the CEO of the company?")
+    assert (unknown[0][1]["answerable"], unknown[0][1]["citations"]) == (False, [])
+
+    turns = client.get(url).json()["turns"]
+    assert turns == [events[-1][1], follow_up[-1][1], unknown[-1][1]]

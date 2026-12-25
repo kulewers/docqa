@@ -3,9 +3,11 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, MetaData, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from docqa.embeddings.base import DIMENSIONS
@@ -86,3 +88,41 @@ class Chunk(Base):
     page_number: Mapped[int | None]
     heading: Mapped[str | None] = mapped_column(Text)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(DIMENSIONS))
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # The first question. Empty until it has been answered.
+    title: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Turn(Base):
+    """One question with its complete answer. An answer that broke off is never stored."""
+
+    __tablename__ = "turns"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "ordinal"),
+        # An answer has sources, and "not found" has none. The service ensures it; this proves it.
+        CheckConstraint("answerable = (jsonb_array_length(citations) > 0)", name="citations"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+    ordinal: Mapped[int]
+    question: Mapped[str] = mapped_column(Text)
+    # What was searched for: the question, rewritten so that it makes sense without the others.
+    standalone_question: Mapped[str] = mapped_column(Text)
+    answerable: Mapped[bool]
+    answer: Mapped[str] = mapped_column(Text)
+    # Copies of the passages and not references, because processing a document again replaces its
+    # chunks, and an old answer should still show what it was based on.
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

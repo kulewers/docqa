@@ -26,6 +26,7 @@ class BaseLLMSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model: str
+    # For a whole reply, or between two pieces of a streamed one.
     timeout_seconds: PositiveFloat = 120.0
     max_tokens: PositiveInt = 4096
     # Not every server accepts this field; None leaves it out of the request.
@@ -115,6 +116,17 @@ class EmbeddingSettings(BaseSettings):
     batch_size: PositiveInt = 16
     # Per process. Two worker processes with two threads each keep four cores busy.
     threads: PositiveInt = 2
+
+
+class AnsweringSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="DOCQA_ANSWERING_", env_file=".env", extra="ignore"
+    )
+
+    # How many passages the model may read for one answer.
+    passages: PositiveInt = 6
+    # How many earlier questions and answers help to understand a follow-up.
+    history_turns: PositiveInt = 5
 
 
 class AuthSettings(BaseSettings):

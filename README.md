@@ -11,7 +11,7 @@ Retrieval is written by hand on PostgreSQL and pgvector, without LangChain or Ll
 - [x] 2. PostgreSQL + pgvector in Docker, schema, migrations, integration tests
 - [x] 3. User accounts, upload, PDF/Markdown parsing, chunking in a Celery worker
 - [x] 4. Embeddings and vector search
-- [ ] 5. Cited answers with streaming
+- [x] 5. Cited answers with streaming
 - [ ] 6. Hybrid search (keywords + vectors) and "I don't know"
 - [ ] 7. Retrieval and answer evaluation
 - [ ] 8. React interface
@@ -55,6 +55,26 @@ Search compares every chunk of the user, without an approximate index. On a deve
 After an upgrade that changes the embedding model, or from a version without vectors, run
 `docker compose exec api python -m docqa.reindex`.
 
+## Questions and answers
+
+`POST /api/conversations` starts a conversation, and `POST /api/conversations/{id}/questions` asks in
+it. The answer arrives as server-sent events:
+
+| Event | Content |
+|---|---|
+| `start` | Whether the documents answer the question, and the cited passages. This is final. |
+| `text` | The next piece of the answer |
+| `done` | The complete answer, which is now stored |
+| `error` | The answer broke off, and nothing was stored |
+
+1. A follow-up such as "And how heavy is it?" is first rewritten into a question that stands alone.
+2. Search finds the passages, and the model must name its evidence before it writes the answer.
+3. Citations of passages that were not supplied are dropped. If none are left, the model's text is never
+   shown, and the user reads that the documents have no answer.
+
+If the LLM fails before the first event, the response is a normal HTTP error (502, 503 or 504). Search
+works without the LLM.
+
 ## Where the model runs
 
 `DOCQA_LLM__PROVIDER` picks the class that talks to the model. `.env.example` has a block for each.
@@ -74,7 +94,7 @@ uv run pytest                  # fast, no network
 uv run pytest -m integration   # real PostgreSQL in a throwaway container
 uv run python src/docqa/embeddings/download.py data/models/bge-small-en-v1.5
 uv run pytest -m model         # the real embedding model
-uv run pytest -m stack         # upload through the running compose stack
+uv run pytest -m stack         # the running compose stack; questions also need the LLM
 uv run pytest -m live          # calls the real LLM
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```

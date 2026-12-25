@@ -5,8 +5,10 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Protocol
 
+from docqa.answering.service import AnswerService
 from docqa.auth.service import AuthService
 from docqa.config import (
+    AnsweringSettings,
     AuthSettings,
     ChunkingSettings,
     DatabaseSettings,
@@ -17,7 +19,9 @@ from docqa.config import (
 )
 from docqa.db.database import Database
 from docqa.db.repositories import (
+    ConversationRepository,
     DocumentRepository,
+    PostgresConversationRepository,
     PostgresDocumentRepository,
     PostgresUserRepository,
 )
@@ -47,6 +51,8 @@ class Container:
     documents: DocumentRepository
     document_service: DocumentService
     retriever: Retriever
+    conversations: ConversationRepository
+    answers: AnswerService
     auth: AuthService
     auth_settings: AuthSettings
 
@@ -59,11 +65,14 @@ async def open_container(
     queue_settings: QueueSettings,
     auth_settings: AuthSettings,
     embedding_settings: EmbeddingSettings,
+    answering_settings: AnsweringSettings,
 ) -> AsyncIterator[Container]:
     embedder = OnnxEmbedder(embedding_settings)
     llm = create_llm(settings.llm)
     database = Database(database_settings)
     documents = PostgresDocumentRepository(database)
+    conversations = PostgresConversationRepository(database)
+    retriever = VectorRetriever(embedder, PostgresChunkSearch(database))
     try:
         yield Container(
             llm=llm,
@@ -75,7 +84,9 @@ async def open_container(
                 CeleryJobQueue(create_celery(queue_settings)),
                 storage_settings.max_upload_bytes,
             ),
-            retriever=VectorRetriever(embedder, PostgresChunkSearch(database)),
+            retriever=retriever,
+            conversations=conversations,
+            answers=AnswerService(conversations, retriever, llm, answering_settings),
             auth=AuthService(PostgresUserRepository(database), auth_settings),
             auth_settings=auth_settings,
         )

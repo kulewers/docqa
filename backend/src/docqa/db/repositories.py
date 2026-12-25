@@ -8,11 +8,19 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from docqa.db.database import Database
-from docqa.db.models import Chunk, Document, DocumentStatus, LoginSession, User
+from docqa.db.models import (
+    Chunk,
+    Conversation,
+    Document,
+    DocumentStatus,
+    LoginSession,
+    Turn,
+    User,
+)
 from docqa.embeddings.base import Vector
 from docqa.ingestion.passages import Passage
 
@@ -85,6 +93,32 @@ class DocumentRepository(ABC):
     @abstractmethod
     async def reset_outdated(self, embedding_model: str) -> Sequence[uuid.UUID]:
         """Mark documents without vectors from this model as pending, and return their IDs."""
+
+
+class ConversationRepository(ABC):
+    @abstractmethod
+    async def add(self, conversation: Conversation) -> None: ...
+
+    @abstractmethod
+    async def get(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> Conversation | None: ...
+
+    @abstractmethod
+    async def list_all(self, owner_id: uuid.UUID) -> Sequence[Conversation]:
+        """Newest first."""
+
+    @abstractmethod
+    async def list_turns(
+        self, conversation_id: uuid.UUID, owner_id: uuid.UUID, last: int | None = None
+    ) -> Sequence[Turn]:
+        """Oldest first. With `last`, only that many of the newest ones."""
+
+    @abstractmethod
+    async def add_turn(self, turn: Turn, owner_id: uuid.UUID) -> bool:
+        """Number the turn and store it. Returns False if the owner has no such conversation."""
+
+    @abstractmethod
+    async def delete(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+        """Returns False if the owner has no such conversation."""
 
 
 class PostgresUserRepository(UserRepository):
@@ -248,3 +282,71 @@ class PostgresDocumentRepository(DocumentRepository):
                 .returning(Document.id)
             )
             return result.all()
+
+
+class PostgresConversationRepository(ConversationRepository):
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    async def add(self, conversation: Conversation) -> None:
+        async with self._database.transaction() as session:
+            session.add(conversation)
+
+    async def get(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> Conversation | None:
+        async with self._database.transaction() as session:
+            conversation: Conversation | None = await session.scalar(
+                select(Conversation).where(
+                    Conversation.id == conversation_id, Conversation.owner_id == owner_id
+                )
+            )
+            return conversation
+
+    async def list_all(self, owner_id: uuid.UUID) -> Sequence[Conversation]:
+        async with self._database.transaction() as session:
+            result = await session.scalars(
+                select(Conversation)
+                .where(Conversation.owner_id == owner_id)
+                .order_by(Conversation.created_at.desc(), Conversation.id)
+            )
+            return result.all()
+
+    async def list_turns(
+        self, conversation_id: uuid.UUID, owner_id: uuid.UUID, last: int | None = None
+    ) -> Sequence[Turn]:
+        async with self._database.transaction() as session:
+            result = await session.scalars(
+                select(Turn)
+                .join(Conversation, Conversation.id == Turn.conversation_id)
+                .where(Turn.conversation_id == conversation_id, Conversation.owner_id == owner_id)
+                .order_by(Turn.ordinal.desc())
+                .limit(last)
+            )
+            return result.all()[::-1]
+
+    async def add_turn(self, turn: Turn, owner_id: uuid.UUID) -> bool:
+        async with self._database.transaction() as session:
+            # The row lock makes two answers that finish together take different numbers.
+            conversation = await session.scalar(
+                select(Conversation)
+                .where(Conversation.id == turn.conversation_id, Conversation.owner_id == owner_id)
+                .with_for_update()
+            )
+            if conversation is None:
+                return False
+            highest = await session.scalar(
+                select(func.max(Turn.ordinal)).where(Turn.conversation_id == conversation.id)
+            )
+            turn.ordinal = 0 if highest is None else highest + 1
+            if conversation.title is None:
+                conversation.title = turn.question
+            session.add(turn)
+            return True
+
+    async def delete(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+        async with self._database.transaction() as session:
+            deleted = await session.scalar(
+                delete(Conversation)
+                .where(Conversation.id == conversation_id, Conversation.owner_id == owner_id)
+                .returning(Conversation.id)
+            )
+            return deleted is not None

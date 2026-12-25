@@ -1,16 +1,30 @@
 """In-memory stand-ins for the container's dependencies."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
 from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
+from docqa.answering.service import AnswerService
 from docqa.auth.service import AuthService
-from docqa.config import AuthSettings
+from docqa.config import AnsweringSettings, AuthSettings
 from docqa.container import Container
-from docqa.db.models import Chunk, Document, DocumentStatus, LoginSession, User
-from docqa.db.repositories import DocumentRepository, DuplicateError, UserRepository
+from docqa.db.models import (
+    Chunk,
+    Conversation,
+    Document,
+    DocumentStatus,
+    LoginSession,
+    Turn,
+    User,
+)
+from docqa.db.repositories import (
+    ConversationRepository,
+    DocumentRepository,
+    DuplicateError,
+    UserRepository,
+)
 from docqa.embeddings.base import DIMENSIONS, Embedder, Vector
 from docqa.ingestion.jobs import JobQueue, QueueUnavailableError
 from docqa.ingestion.passages import Passage
@@ -24,11 +38,39 @@ MAX_UPLOAD_BYTES = 1000
 
 
 class FakeLLM(LLMClient):
+    """Returns prepared replies in order. An exception among them is raised."""
+
     def __init__(self, *, available: bool = True) -> None:
         self.available = available
+        self.replies: list[BaseModel | Exception] = []
+        self.streams: list[list[BaseModel | str | Exception]] = []
+        self.prompts: list[str] = []
+        # How many parts of the current stream have been read, and whether it was closed.
+        self.parts_read = 0
+        self.stream_closed = False
 
     async def generate[T: BaseModel](self, messages: list[Message], output: type[T]) -> T:
-        raise NotImplementedError
+        self.prompts.append(messages[-1].content)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        assert isinstance(reply, output)
+        return reply
+
+    async def stream[H: BaseModel](
+        self, messages: list[Message], head: type[H]
+    ) -> AsyncGenerator[H | str]:
+        self.prompts.append(messages[-1].content)
+        self.parts_read, self.stream_closed = 0, False
+        try:
+            for part in self.streams.pop(0):
+                self.parts_read += 1
+                if isinstance(part, Exception):
+                    raise part
+                assert isinstance(part, head | str)
+                yield part
+        finally:
+            self.stream_closed = True
 
     async def is_available(self) -> bool:
         return self.available
@@ -142,6 +184,48 @@ class InMemoryDocumentRepository(DocumentRepository):
         raise NotImplementedError
 
 
+class InMemoryConversationRepository(ConversationRepository):
+    def __init__(self) -> None:
+        self.conversations: dict[uuid.UUID, Conversation] = {}
+        self.turns: list[Turn] = []
+
+    async def add(self, conversation: Conversation) -> None:
+        conversation.created_at = datetime.now(UTC)
+        self.conversations[conversation.id] = conversation
+
+    async def get(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> Conversation | None:
+        conversation = self.conversations.get(conversation_id)
+        return conversation if conversation and conversation.owner_id == owner_id else None
+
+    async def list_all(self, owner_id: uuid.UUID) -> Sequence[Conversation]:
+        return [c for c in reversed(self.conversations.values()) if c.owner_id == owner_id]
+
+    async def list_turns(
+        self, conversation_id: uuid.UUID, owner_id: uuid.UUID, last: int | None = None
+    ) -> Sequence[Turn]:
+        if await self.get(conversation_id, owner_id) is None:
+            return []
+        turns = [t for t in self.turns if t.conversation_id == conversation_id]
+        return turns if last is None else turns[-last:]
+
+    async def add_turn(self, turn: Turn, owner_id: uuid.UUID) -> bool:
+        conversation = await self.get(turn.conversation_id, owner_id)
+        if conversation is None:
+            return False
+        turn.ordinal = len(await self.list_turns(conversation.id, owner_id))
+        turn.created_at = datetime.now(UTC)
+        conversation.title = conversation.title or turn.question
+        self.turns.append(turn)
+        return True
+
+    async def delete(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+        if await self.get(conversation_id, owner_id) is None:
+            return False
+        del self.conversations[conversation_id]
+        self.turns = [t for t in self.turns if t.conversation_id != conversation_id]
+        return True
+
+
 class FakeEmbedder(Embedder):
     def __init__(self) -> None:
         self.texts: list[str] = []
@@ -204,15 +288,20 @@ class Fakes:
         self.jobs = FakeJobQueue()
         self.embedder = FakeEmbedder()
         self.retriever = FakeRetriever()
+        self.conversations = InMemoryConversationRepository()
+        self.llm = FakeLLM(available=llm_up)
+        answering = AnsweringSettings(passages=3, history_turns=2)
         auth_settings = AuthSettings(registration_open=registration_open, cookie_secure=False)
         self.container = Container(
-            llm=FakeLLM(available=llm_up),
+            llm=self.llm,
             database=FakeDatabase(available=database_up),
             documents=self.documents,
             document_service=DocumentService(
                 self.documents, self.storage, self.jobs, MAX_UPLOAD_BYTES
             ),
             retriever=self.retriever,
+            conversations=self.conversations,
+            answers=AnswerService(self.conversations, self.retriever, self.llm, answering),
             auth=AuthService(InMemoryUserRepository(), auth_settings),
             auth_settings=auth_settings,
         )

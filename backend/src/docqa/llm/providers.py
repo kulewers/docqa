@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Any, assert_never
 
 import httpx
@@ -41,16 +42,18 @@ class TunnelLLM(OpenAICompatibleClient):
         self._clock = clock
         self._closed_until = 0.0
 
+    def _slot(self) -> AbstractAsyncContextManager[None]:
+        return self._slots
+
     async def _send(self, payload: dict[str, Any]) -> httpx.Response:
-        async with self._slots:
-            # Checked after waiting for a slot, because the PC may have gone away meanwhile.
-            if self._clock() < self._closed_until:
-                raise LLMUnreachableError("The LLM was unreachable moments ago; not retrying yet")
-            try:
-                return await super()._send(payload)
-            except LLMUnreachableError:
-                self._closed_until = self._clock() + self._cooldown_seconds
-                raise
+        # Checked after waiting for a slot, because the PC may have gone away meanwhile.
+        if self._clock() < self._closed_until:
+            raise LLMUnreachableError("The LLM was unreachable moments ago; not retrying yet")
+        try:
+            return await super()._send(payload)
+        except LLMUnreachableError:
+            self._closed_until = self._clock() + self._cooldown_seconds
+            raise
 
 
 class HostedLLM(OpenAICompatibleClient):

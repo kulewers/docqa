@@ -4,11 +4,12 @@ from typing import Annotated
 
 from fastapi import Cookie, Depends, HTTPException, Request
 
+from docqa.answering.service import AnswerService
 from docqa.auth.service import AuthService
 from docqa.config import AuthSettings
 from docqa.container import Container, HealthProbe
 from docqa.db.models import User
-from docqa.db.repositories import DocumentRepository
+from docqa.db.repositories import ConversationRepository, DocumentRepository
 from docqa.ingestion.service import DocumentService
 from docqa.llm.base import LLMClient
 from docqa.retrieval.retriever import Retriever
@@ -44,6 +45,14 @@ def get_retriever(container: ContainerDep) -> Retriever:
     return container.retriever
 
 
+def get_conversations(container: ContainerDep) -> ConversationRepository:
+    return container.conversations
+
+
+def get_answers(container: ContainerDep) -> AnswerService:
+    return container.answers
+
+
 def get_auth(container: ContainerDep) -> AuthService:
     return container.auth
 
@@ -57,6 +66,8 @@ DatabaseDep = Annotated[HealthProbe, Depends(get_database)]
 DocumentsDep = Annotated[DocumentRepository, Depends(get_documents)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
 RetrieverDep = Annotated[Retriever, Depends(get_retriever)]
+ConversationsDep = Annotated[ConversationRepository, Depends(get_conversations)]
+AnswersDep = Annotated[AnswerService, Depends(get_answers)]
 AuthDep = Annotated[AuthService, Depends(get_auth)]
 AuthSettingsDep = Annotated[AuthSettings, Depends(get_auth_settings)]
 SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]

@@ -10,6 +10,7 @@ x-backend: &backend
     DOCQA_DB_URL: postgresql+asyncpg://docqa:docqa@db:5432/docqa
     DOCQA_QUEUE_URL: redis://redis:6379/0
     DOCQA_STORAGE_PATH: /data/files
+    DOCQA_EMBEDDING_MODEL_DIR: /models/bge-small-en-v1.5
     DOCQA_LLM__BASE_URL: ${DOCKER_LLM_BASE_URL:-http://host.docker.internal:8080/v1}
   extra_hosts:
     - "host.docker.internal:host-gateway"
@@ -73,7 +74,7 @@ services:
     <<: *backend
     command: ["celery", "-A", "docqa.worker", "worker", "--concurrency", "2", "--loglevel", "WARNING"]
     # Longer than the time limit of one job, so that a restart does not interrupt it.
-    stop_grace_period: 6m
+    stop_grace_period: 17m
     depends_on:
       migrate:
         condition: service_completed_successfully

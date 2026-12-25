@@ -10,6 +10,7 @@ from docqa.config import (
     AuthSettings,
     ChunkingSettings,
     DatabaseSettings,
+    EmbeddingSettings,
     QueueSettings,
     Settings,
     StorageSettings,
@@ -20,6 +21,8 @@ from docqa.db.repositories import (
     PostgresDocumentRepository,
     PostgresUserRepository,
 )
+from docqa.embeddings.base import Embedder
+from docqa.embeddings.onnx import OnnxEmbedder
 from docqa.ingestion.chunking import SentenceChunker
 from docqa.ingestion.jobs import CeleryJobQueue, create_celery
 from docqa.ingestion.parsing import default_parsers
@@ -27,6 +30,8 @@ from docqa.ingestion.service import DocumentProcessor, DocumentService
 from docqa.ingestion.storage import LocalFileStorage
 from docqa.llm.base import LLMClient
 from docqa.llm.providers import create_llm
+from docqa.retrieval.retriever import Retriever, VectorRetriever
+from docqa.retrieval.search import PostgresChunkSearch
 
 
 class HealthProbe(Protocol):
@@ -41,6 +46,7 @@ class Container:
     database: HealthProbe
     documents: DocumentRepository
     document_service: DocumentService
+    retriever: Retriever
     auth: AuthService
     auth_settings: AuthSettings
 
@@ -52,7 +58,9 @@ async def open_container(
     storage_settings: StorageSettings,
     queue_settings: QueueSettings,
     auth_settings: AuthSettings,
+    embedding_settings: EmbeddingSettings,
 ) -> AsyncIterator[Container]:
+    embedder = OnnxEmbedder(embedding_settings)
     llm = create_llm(settings.llm)
     database = Database(database_settings)
     documents = PostgresDocumentRepository(database)
@@ -67,6 +75,7 @@ async def open_container(
                 CeleryJobQueue(create_celery(queue_settings)),
                 storage_settings.max_upload_bytes,
             ),
+            retriever=VectorRetriever(embedder, PostgresChunkSearch(database)),
             auth=AuthService(PostgresUserRepository(database), auth_settings),
             auth_settings=auth_settings,
         )
@@ -80,8 +89,9 @@ async def open_processor(
     database_settings: DatabaseSettings,
     storage_settings: StorageSettings,
     chunking_settings: ChunkingSettings,
+    embedder: Embedder,
 ) -> AsyncIterator[DocumentProcessor]:
-    """Everything the worker needs."""
+    """Everything the worker needs. It passes the embedder in, to load the model only once."""
     database = Database(database_settings)
     try:
         yield DocumentProcessor(
@@ -89,6 +99,7 @@ async def open_processor(
             LocalFileStorage(storage_settings.path),
             default_parsers(),
             SentenceChunker(chunking_settings),
+            embedder,
         )
     finally:
         await database.aclose()

@@ -16,9 +16,12 @@ from docqa.db.repositories import (
     PostgresDocumentRepository,
     PostgresUserRepository,
 )
+from docqa.embeddings.base import DIMENSIONS
 from docqa.ingestion.passages import Passage
 
 pytestmark = pytest.mark.integration
+
+VECTOR = [1.0] * DIMENSIONS
 
 
 async def add_user(database: Database, name: str = "anna") -> User:
@@ -83,7 +86,7 @@ async def test_documents_belong_to_their_owner(database: Database) -> None:
     await documents.add(first)
     await documents.add(second)
     await documents.begin_processing(first.id)
-    await documents.finish(first.id, [Passage("text")])
+    await documents.finish(first.id, [Passage("text")], [VECTOR], "test-model")
 
     assert [d.id for d in await documents.list_all(anna.id)] == [second.id, first.id]
     assert await documents.get(first.id, anna.id) is not None
@@ -116,7 +119,12 @@ async def test_processing_twice_leaves_one_set_of_chunks(database: Database) -> 
         assert started is not None
         assert (started.status, started.attempts) == (DocumentStatus.PROCESSING, attempt)
     for _ in range(2):
-        await documents.finish(document.id, [Passage("one", page_number=1), Passage("two")])
+        await documents.finish(
+            document.id,
+            [Passage("one", page_number=1), Passage("two")],
+            [VECTOR, VECTOR],
+            "test-model",
+        )
 
     chunks = await documents.list_chunks(document.id, anna.id)
     assert [(c.ordinal, c.content, c.page_number) for c in chunks] == [
@@ -127,7 +135,9 @@ async def test_processing_twice_leaves_one_set_of_chunks(database: Database) -> 
 
 
 async def test_finishing_a_deleted_document_does_nothing(database: Database) -> None:
-    await PostgresDocumentRepository(database).finish(uuid.uuid4(), [Passage("text")])
+    await PostgresDocumentRepository(database).finish(
+        uuid.uuid4(), [Passage("text")], [VECTOR], "test-model"
+    )
 
 
 async def test_delete_also_removes_the_chunks(database: Database) -> None:
@@ -135,7 +145,7 @@ async def test_delete_also_removes_the_chunks(database: Database) -> None:
     anna = await add_user(database)
     document = make_document(anna)
     await documents.add(document)
-    await documents.finish(document.id, [Passage("text")])
+    await documents.finish(document.id, [Passage("text")], [VECTOR], "test-model")
 
     assert await documents.delete(document.id, anna.id) is True
     assert await documents.delete(document.id, anna.id) is False

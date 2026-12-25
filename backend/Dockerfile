@@ -11,9 +11,15 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
+# The model is part of the image, so a server never depends on a download at startup.
+FROM python:3.12-slim-bookworm AS model
+COPY src/docqa/embeddings/download.py /download.py
+RUN python /download.py /models/bge-small-en-v1.5
+
 FROM python:3.12-slim-bookworm
 RUN useradd --uid 1000 --no-create-home app && install -d -o app -g app /data
 WORKDIR /app
+COPY --from=model /models /models
 COPY --from=build /app/.venv ./.venv
 COPY alembic.ini ./
 COPY migrations ./migrations

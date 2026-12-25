@@ -4,8 +4,11 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, MetaData, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from docqa.embeddings.base import DIMENSIONS
 
 
 class DocumentStatus(StrEnum):
@@ -66,6 +69,8 @@ class Document(Base):
     error: Mapped[str | None] = mapped_column(Text)
     # How often a worker has started on it. Stops a file that crashes workers from looping forever.
     attempts: Mapped[int] = mapped_column(default=0)
+    # Which model made the vectors of this document's chunks.
+    embedding_model: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -80,3 +85,4 @@ class Chunk(Base):
     # Where the passage came from, so a citation can point the reader to it.
     page_number: Mapped[int | None]
     heading: Mapped[str | None] = mapped_column(Text)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(DIMENSIONS))

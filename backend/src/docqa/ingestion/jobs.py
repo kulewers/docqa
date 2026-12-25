@@ -33,8 +33,9 @@ def create_celery(settings: QueueSettings) -> Celery:
         task_reject_on_worker_lost=True,
         worker_prefetch_multiplier=1,
         # The soft limit lets us record a failure; the hard one kills a worker that is stuck.
-        task_soft_time_limit=300,
-        task_time_limit=330,
+        # Long, because a small server needs minutes to embed a very large document.
+        task_soft_time_limit=15 * 60,
+        task_time_limit=16 * 60,
         # Memory that a large PDF used is given back when the child process is replaced.
         worker_max_tasks_per_child=50,
         worker_redirect_stdouts=False,

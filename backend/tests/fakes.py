@@ -11,11 +11,14 @@ from docqa.config import AuthSettings
 from docqa.container import Container
 from docqa.db.models import Chunk, Document, DocumentStatus, LoginSession, User
 from docqa.db.repositories import DocumentRepository, DuplicateError, UserRepository
+from docqa.embeddings.base import DIMENSIONS, Embedder, Vector
 from docqa.ingestion.jobs import JobQueue, QueueUnavailableError
 from docqa.ingestion.passages import Passage
 from docqa.ingestion.service import DocumentService
 from docqa.ingestion.storage import FileStorage
 from docqa.llm.base import LLMClient, Message
+from docqa.retrieval.retriever import Retriever
+from docqa.retrieval.search import SearchHit
 
 MAX_UPLOAD_BYTES = 1000
 
@@ -109,7 +112,14 @@ class InMemoryDocumentRepository(DocumentRepository):
         document.attempts += 1
         return document
 
-    async def finish(self, document_id: uuid.UUID, passages: Sequence[Passage]) -> None:
+    async def finish(
+        self,
+        document_id: uuid.UUID,
+        passages: Sequence[Passage],
+        embeddings: Sequence[Vector],
+        embedding_model: str,
+    ) -> None:
+        self.documents[document_id].embedding_model = embedding_model
         self.documents[document_id].status = DocumentStatus.READY
         self.chunks[document_id] = [
             Chunk(
@@ -119,13 +129,43 @@ class InMemoryDocumentRepository(DocumentRepository):
                 content=passage.text,
                 page_number=passage.page_number,
                 heading=passage.heading,
+                embedding=embedding,
             )
-            for ordinal, passage in enumerate(passages)
+            for ordinal, (passage, embedding) in enumerate(zip(passages, embeddings, strict=True))
         ]
 
     async def fail(self, document_id: uuid.UUID, error: str) -> None:
         self.documents[document_id].status = DocumentStatus.FAILED
         self.documents[document_id].error = error
+
+    async def reset_outdated(self, embedding_model: str) -> Sequence[uuid.UUID]:
+        raise NotImplementedError
+
+
+class FakeEmbedder(Embedder):
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    @property
+    def model(self) -> str:
+        return "fake-model"
+
+    async def embed_passages(self, texts: Sequence[str]) -> list[Vector]:
+        self.texts.extend(texts)
+        return [[1.0] * DIMENSIONS for _ in texts]
+
+    async def embed_query(self, text: str) -> Vector:
+        return [1.0] * DIMENSIONS
+
+
+class FakeRetriever(Retriever):
+    def __init__(self) -> None:
+        self.hits: list[SearchHit] = []
+        self.calls: list[tuple[uuid.UUID, str, int]] = []
+
+    async def retrieve(self, owner_id: uuid.UUID, query: str, limit: int) -> Sequence[SearchHit]:
+        self.calls.append((owner_id, query, limit))
+        return self.hits
 
 
 class InMemoryFileStorage(FileStorage):
@@ -162,6 +202,8 @@ class Fakes:
         self.documents = InMemoryDocumentRepository()
         self.storage = InMemoryFileStorage()
         self.jobs = FakeJobQueue()
+        self.embedder = FakeEmbedder()
+        self.retriever = FakeRetriever()
         auth_settings = AuthSettings(registration_open=registration_open, cookie_secure=False)
         self.container = Container(
             llm=FakeLLM(available=llm_up),
@@ -170,6 +212,7 @@ class Fakes:
             document_service=DocumentService(
                 self.documents, self.storage, self.jobs, MAX_UPLOAD_BYTES
             ),
+            retriever=self.retriever,
             auth=AuthService(InMemoryUserRepository(), auth_settings),
             auth_settings=auth_settings,
         )

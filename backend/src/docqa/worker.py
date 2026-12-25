@@ -4,6 +4,7 @@ Celery on Windows cannot use its normal process pool, so run the worker in Docke
 """
 
 import asyncio
+import functools
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -15,11 +16,13 @@ from celery.exceptions import SoftTimeLimitExceeded
 from docqa.config import (
     ChunkingSettings,
     DatabaseSettings,
+    EmbeddingSettings,
     LoggingSettings,
     QueueSettings,
     StorageSettings,
 )
 from docqa.container import open_processor
+from docqa.embeddings.onnx import OnnxEmbedder
 from docqa.ingestion.jobs import PROCESS_DOCUMENT, create_celery
 from docqa.ingestion.service import DocumentProcessor
 from docqa.logging import configure_logging
@@ -31,9 +34,15 @@ configure_logging(_logging.level, json=_logging.as_json)
 app = create_celery(QueueSettings())
 
 
+@functools.cache
+def _embedder() -> OnnxEmbedder:
+    """Loaded by the first job in each worker process, and then kept."""
+    return OnnxEmbedder(EmbeddingSettings())
+
+
 async def _with_processor(action: Callable[[DocumentProcessor], Awaitable[None]]) -> None:
     async with open_processor(
-        DatabaseSettings(), StorageSettings(), ChunkingSettings()
+        DatabaseSettings(), StorageSettings(), ChunkingSettings(), _embedder()
     ) as processor:
         await action(processor)
 

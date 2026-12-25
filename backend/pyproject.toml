@@ -11,12 +11,16 @@ dependencies = [
     "email-validator>=2.4.0",
     "fastapi",
     "httpx",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "pgvector>=0.5.1",
     "pydantic",
     "pydantic-settings",
     "pypdf[crypto]>=7.4.2",
     "python-multipart>=0.0.37",
     "sqlalchemy[asyncio]>=2.1.10",
     "structlog",
+    "tokenizers>=1.0.1",
     "uvicorn[standard]",
 ]
 
@@ -56,14 +60,19 @@ strict = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests", "migrations"]
 
+[[tool.mypy.overrides]]
+module = ["onnxruntime.*"]  # Has no type information.
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-m 'not live and not integration and not stack' --strict-markers"
+addopts = "-m 'not live and not integration and not stack and not model' --strict-markers --import-mode=importlib"
 markers = [
     "integration: needs Docker; run with `uv run pytest -m integration`",
+    "model: needs the downloaded embedding model; run with `uv run pytest -m model`",
     "stack: needs the running compose stack; run with `uv run pytest -m stack`",
     "live: calls the real LLM server; run with `uv run pytest -m live`",
 ]

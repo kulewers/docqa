@@ -153,7 +153,11 @@ async def queue_document(fakes: Fakes, content: bytes, media_type: str) -> Docum
 
 def make_processor(fakes: Fakes) -> DocumentProcessor:
     return DocumentProcessor(
-        fakes.documents, fakes.storage, default_parsers(), SentenceChunker(ChunkingSettings())
+        fakes.documents,
+        fakes.storage,
+        default_parsers(),
+        SentenceChunker(ChunkingSettings()),
+        fakes.embedder,
     )
 
 
@@ -164,6 +168,9 @@ async def test_processing_stores_the_chunks() -> None:
     assert document.status == DocumentStatus.READY
     chunks = fakes.documents.chunks[document.id]
     assert [(c.ordinal, c.heading, c.content) for c in chunks] == [(0, "Pump", "It weighs 14 kg.")]
+    # The heading helps search, but is not part of the text that gets quoted.
+    assert fakes.embedder.texts == ["Pump\nIt weighs 14 kg."]
+    assert document.embedding_model == "fake-model"
 
 
 async def test_an_unreadable_file_fails_with_a_reason() -> None:

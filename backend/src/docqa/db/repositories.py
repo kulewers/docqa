@@ -8,11 +8,12 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from docqa.db.database import Database
 from docqa.db.models import Chunk, Document, DocumentStatus, LoginSession, User
+from docqa.embeddings.base import Vector
 from docqa.ingestion.passages import Passage
 
 
@@ -69,11 +70,21 @@ class DocumentRepository(ABC):
         """Count one more attempt. Returns None if the document is gone or already finished."""
 
     @abstractmethod
-    async def finish(self, document_id: uuid.UUID, passages: Sequence[Passage]) -> None:
+    async def finish(
+        self,
+        document_id: uuid.UUID,
+        passages: Sequence[Passage],
+        embeddings: Sequence[Vector],
+        embedding_model: str,
+    ) -> None:
         """Replace the chunks and mark the document ready, all or nothing."""
 
     @abstractmethod
     async def fail(self, document_id: uuid.UUID, error: str) -> None: ...
+
+    @abstractmethod
+    async def reset_outdated(self, embedding_model: str) -> Sequence[uuid.UUID]:
+        """Mark documents without vectors from this model as pending, and return their IDs."""
 
 
 class PostgresUserRepository(UserRepository):
@@ -185,7 +196,13 @@ class PostgresDocumentRepository(DocumentRepository):
             )
             return document
 
-    async def finish(self, document_id: uuid.UUID, passages: Sequence[Passage]) -> None:
+    async def finish(
+        self,
+        document_id: uuid.UUID,
+        passages: Sequence[Passage],
+        embeddings: Sequence[Vector],
+        embedding_model: str,
+    ) -> None:
         async with self._database.transaction() as session:
             # The row lock makes a second worker on the same document wait for this one.
             document = await session.get(Document, document_id, with_for_update=True)
@@ -199,10 +216,14 @@ class PostgresDocumentRepository(DocumentRepository):
                     content=passage.text,
                     page_number=passage.page_number,
                     heading=passage.heading,
+                    embedding=embedding,
                 )
-                for ordinal, passage in enumerate(passages)
+                for ordinal, (passage, embedding) in enumerate(
+                    zip(passages, embeddings, strict=True)
+                )
             )
             document.status = DocumentStatus.READY
+            document.embedding_model = embedding_model
 
     async def fail(self, document_id: uuid.UUID, error: str) -> None:
         async with self._database.transaction() as session:
@@ -211,3 +232,19 @@ class PostgresDocumentRepository(DocumentRepository):
                 .where(Document.id == document_id)
                 .values(status=DocumentStatus.FAILED, error=error)
             )
+
+    async def reset_outdated(self, embedding_model: str) -> Sequence[uuid.UUID]:
+        async with self._database.transaction() as session:
+            result = await session.scalars(
+                update(Document)
+                .where(
+                    Document.status.in_([DocumentStatus.PENDING, DocumentStatus.READY]),
+                    or_(
+                        Document.embedding_model.is_(None),
+                        Document.embedding_model != embedding_model,
+                    ),
+                )
+                .values(status=DocumentStatus.PENDING, attempts=0)
+                .returning(Document.id)
+            )
+            return result.all()

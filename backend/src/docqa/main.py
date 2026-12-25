@@ -8,10 +8,11 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI, Request, Response
 
-from docqa.api import auth, documents, health
+from docqa.api import auth, documents, health, search
 from docqa.config import (
     AuthSettings,
     DatabaseSettings,
+    EmbeddingSettings,
     LoggingSettings,
     QueueSettings,
     Settings,
@@ -62,11 +63,13 @@ def create_app() -> FastAPI:
     settings = Settings()
     # Read here and not in lifespan, so that a missing variable stops the process at once.
     database, storage = DatabaseSettings(), StorageSettings()
-    queue, auth_settings = QueueSettings(), AuthSettings()
+    queue, auth_settings, embedding = QueueSettings(), AuthSettings(), EmbeddingSettings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with open_container(settings, database, storage, queue, auth_settings) as container:
+        async with open_container(
+            settings, database, storage, queue, auth_settings, embedding
+        ) as container:
             app.state.container = container
             log.info("startup", llm_provider=settings.llm.provider, llm_model=settings.llm.model)
             yield
@@ -81,3 +84,4 @@ def _configure(app: FastAPI) -> None:
     app.include_router(health.router)
     app.include_router(auth.router, prefix="/api")
     app.include_router(documents.router, prefix="/api")
+    app.include_router(search.router, prefix="/api")

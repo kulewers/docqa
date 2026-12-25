@@ -106,6 +106,17 @@ class ChunkingSettings(BaseSettings):
         return self
 
 
+class EmbeddingSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="DOCQA_EMBEDDING_", env_file=".env", extra="ignore"
+    )
+
+    model_dir: Path
+    batch_size: PositiveInt = 16
+    # Per process. Two worker processes with two threads each keep four cores busy.
+    threads: PositiveInt = 2
+
+
 class AuthSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="DOCQA_AUTH_", env_file=".env", extra="ignore")
 

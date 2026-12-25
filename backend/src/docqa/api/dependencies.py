@@ -11,6 +11,7 @@ from docqa.db.models import User
 from docqa.db.repositories import DocumentRepository
 from docqa.ingestion.service import DocumentService
 from docqa.llm.base import LLMClient
+from docqa.retrieval.retriever import Retriever
 
 SESSION_COOKIE = "docqa_session"
 
@@ -39,6 +40,10 @@ def get_document_service(container: ContainerDep) -> DocumentService:
     return container.document_service
 
 
+def get_retriever(container: ContainerDep) -> Retriever:
+    return container.retriever
+
+
 def get_auth(container: ContainerDep) -> AuthService:
     return container.auth
 
@@ -51,6 +56,7 @@ LLMDep = Annotated[LLMClient, Depends(get_llm)]
 DatabaseDep = Annotated[HealthProbe, Depends(get_database)]
 DocumentsDep = Annotated[DocumentRepository, Depends(get_documents)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
+RetrieverDep = Annotated[Retriever, Depends(get_retriever)]
 AuthDep = Annotated[AuthService, Depends(get_auth)]
 AuthSettingsDep = Annotated[AuthSettings, Depends(get_auth_settings)]
 SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]

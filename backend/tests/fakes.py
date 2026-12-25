@@ -2,13 +2,22 @@
 
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
+from docqa.auth.service import AuthService
+from docqa.config import AuthSettings
 from docqa.container import Container
-from docqa.db.models import Document
-from docqa.db.repositories import DocumentRepository
+from docqa.db.models import Chunk, Document, DocumentStatus, LoginSession, User
+from docqa.db.repositories import DocumentRepository, DuplicateError, UserRepository
+from docqa.ingestion.jobs import JobQueue, QueueUnavailableError
+from docqa.ingestion.passages import Passage
+from docqa.ingestion.service import DocumentService
+from docqa.ingestion.storage import FileStorage
 from docqa.llm.base import LLMClient, Message
+
+MAX_UPLOAD_BYTES = 1000
 
 
 class FakeLLM(LLMClient):
@@ -33,28 +42,134 @@ class FakeDatabase:
         return self.available
 
 
+class InMemoryUserRepository(UserRepository):
+    def __init__(self) -> None:
+        self._users: dict[uuid.UUID, User] = {}
+        self._sessions: dict[str, LoginSession] = {}
+
+    async def add(self, user: User) -> None:
+        if await self.get_by_email(user.email):
+            raise DuplicateError
+        user.id = uuid.uuid4()
+        self._users[user.id] = user
+
+    async def get_by_email(self, email: str) -> User | None:
+        return next((u for u in self._users.values() if u.email == email), None)
+
+    async def add_session(self, session: LoginSession, now: datetime) -> None:
+        self._sessions[session.token_hash] = session
+
+    async def get_by_session(self, token_hash: str, now: datetime) -> User | None:
+        session = self._sessions.get(token_hash)
+        if session is None or session.expires_at <= now:
+            return None
+        return self._users[session.user_id]
+
+    async def delete_session(self, token_hash: str) -> None:
+        self._sessions.pop(token_hash, None)
+
+
 class InMemoryDocumentRepository(DocumentRepository):
-    def __init__(self, documents: Sequence[Document] = ()) -> None:
-        self._documents = {document.id: document for document in documents}
+    def __init__(self) -> None:
+        self.documents: dict[uuid.UUID, Document] = {}
+        self.chunks: dict[uuid.UUID, list[Chunk]] = {}
 
     async def add(self, document: Document) -> None:
-        self._documents[document.id] = document
+        if await self.get_by_hash(document.sha256, document.owner_id):
+            raise DuplicateError
+        document.attempts = 0
+        document.created_at = datetime.now(UTC)
+        self.documents[document.id] = document
 
-    async def get(self, document_id: uuid.UUID) -> Document | None:
-        return self._documents.get(document_id)
+    async def get(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> Document | None:
+        document = self.documents.get(document_id)
+        return document if document and document.owner_id == owner_id else None
 
-    async def list_all(self) -> Sequence[Document]:
-        return sorted(self._documents.values(), key=lambda d: d.created_at, reverse=True)
+    async def get_by_hash(self, sha256: str, owner_id: uuid.UUID) -> Document | None:
+        owned = await self.list_all(owner_id)
+        return next((d for d in owned if d.sha256 == sha256), None)
 
-    async def delete(self, document_id: uuid.UUID) -> bool:
-        return self._documents.pop(document_id, None) is not None
+    async def list_all(self, owner_id: uuid.UUID) -> Sequence[Document]:
+        return [d for d in reversed(self.documents.values()) if d.owner_id == owner_id]
+
+    async def list_chunks(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> Sequence[Chunk]:
+        return self.chunks.get(document_id, []) if await self.get(document_id, owner_id) else []
+
+    async def delete(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+        if await self.get(document_id, owner_id) is None:
+            return False
+        del self.documents[document_id]
+        return True
+
+    async def begin_processing(self, document_id: uuid.UUID) -> Document | None:
+        document = self.documents.get(document_id)
+        if document is None or document.status in (DocumentStatus.READY, DocumentStatus.FAILED):
+            return None
+        document.status = DocumentStatus.PROCESSING
+        document.attempts += 1
+        return document
+
+    async def finish(self, document_id: uuid.UUID, passages: Sequence[Passage]) -> None:
+        self.documents[document_id].status = DocumentStatus.READY
+        self.chunks[document_id] = [
+            Chunk(
+                id=uuid.uuid4(),
+                document_id=document_id,
+                ordinal=ordinal,
+                content=passage.text,
+                page_number=passage.page_number,
+                heading=passage.heading,
+            )
+            for ordinal, passage in enumerate(passages)
+        ]
+
+    async def fail(self, document_id: uuid.UUID, error: str) -> None:
+        self.documents[document_id].status = DocumentStatus.FAILED
+        self.documents[document_id].error = error
 
 
-def fake_container(
-    *, llm_up: bool = True, database_up: bool = True, documents: Sequence[Document] = ()
-) -> Container:
-    return Container(
-        llm=FakeLLM(available=llm_up),
-        database=FakeDatabase(available=database_up),
-        documents=InMemoryDocumentRepository(documents),
-    )
+class InMemoryFileStorage(FileStorage):
+    def __init__(self) -> None:
+        self.files: dict[uuid.UUID, bytes] = {}
+
+    async def save(self, document_id: uuid.UUID, content: bytes) -> None:
+        self.files[document_id] = content
+
+    async def load(self, document_id: uuid.UUID) -> bytes:
+        return self.files[document_id]
+
+    async def delete(self, document_id: uuid.UUID) -> None:
+        self.files.pop(document_id, None)
+
+
+class FakeJobQueue(JobQueue):
+    def __init__(self) -> None:
+        self.available = True
+        self.queued: list[uuid.UUID] = []
+
+    async def process_document(self, document_id: uuid.UUID) -> None:
+        if not self.available:
+            raise QueueUnavailableError
+        self.queued.append(document_id)
+
+
+class Fakes:
+    """A container of fakes, with the parts that tests inspect kept in reach."""
+
+    def __init__(
+        self, *, llm_up: bool = True, database_up: bool = True, registration_open: bool = True
+    ) -> None:
+        self.documents = InMemoryDocumentRepository()
+        self.storage = InMemoryFileStorage()
+        self.jobs = FakeJobQueue()
+        auth_settings = AuthSettings(registration_open=registration_open, cookie_secure=False)
+        self.container = Container(
+            llm=FakeLLM(available=llm_up),
+            database=FakeDatabase(available=database_up),
+            documents=self.documents,
+            document_service=DocumentService(
+                self.documents, self.storage, self.jobs, MAX_UPLOAD_BYTES
+            ),
+            auth=AuthService(InMemoryUserRepository(), auth_settings),
+            auth_settings=auth_settings,
+        )

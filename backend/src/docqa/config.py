@@ -2,11 +2,23 @@
 
 The LLM settings are a tagged union: DOCQA_LLM__PROVIDER picks one class below, and only that
 class's fields are accepted. A wrong combination stops the app at startup, not on first use.
+
+The other groups are separate classes, so each process loads only what it needs. The worker, for
+example, runs without any LLM configured.
 """
 
-from typing import Annotated, Literal
+from pathlib import Path
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt, SecretStr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    PositiveInt,
+    SecretStr,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,12 +67,52 @@ LLMSettings = Annotated[
 
 
 class DatabaseSettings(BaseSettings):
-    """Separate from Settings so that migrations can run without any LLM configured."""
-
     model_config = SettingsConfigDict(env_prefix="DOCQA_DB_", env_file=".env", extra="ignore")
 
     url: SecretStr
     pool_size: PositiveInt = 5
+
+
+class LoggingSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="DOCQA_LOG_", env_file=".env", extra="ignore")
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    as_json: bool = True
+
+
+class QueueSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="DOCQA_QUEUE_", env_file=".env", extra="ignore")
+
+    url: SecretStr
+
+
+class StorageSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="DOCQA_STORAGE_", env_file=".env", extra="ignore")
+
+    path: Path
+    max_upload_bytes: PositiveInt = 25 * 1024 * 1024
+
+
+class ChunkingSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="DOCQA_CHUNKING_", env_file=".env", extra="ignore")
+
+    max_chars: PositiveInt = 1200
+    overlap_chars: int = Field(default=200, ge=0)
+
+    @model_validator(mode="after")
+    def overlap_must_be_smaller(self) -> Self:
+        if self.overlap_chars >= self.max_chars:
+            raise ValueError("overlap_chars must be smaller than max_chars")
+        return self
+
+
+class AuthSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="DOCQA_AUTH_", env_file=".env", extra="ignore")
+
+    registration_open: bool = True
+    session_days: PositiveInt = 14
+    # Browsers then send the cookie over HTTPS only. Turned off for local development.
+    cookie_secure: bool = True
 
 
 class Settings(BaseSettings):
@@ -68,6 +120,4 @@ class Settings(BaseSettings):
         env_prefix="DOCQA_", env_nested_delimiter="__", env_file=".env", extra="ignore"
     )
 
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    log_json: bool = True
     llm: LLMSettings

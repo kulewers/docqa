@@ -1,29 +1,120 @@
-"""Storage of documents. Callers depend on the abstract class; only this file knows SQL."""
+"""Storage. Callers depend on the abstract classes; only this file knows SQL.
+
+Methods that serve a user take `owner_id`, so forgetting the ownership check is a type error.
+"""
 
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 
 from docqa.db.database import Database
-from docqa.db.models import Document
+from docqa.db.models import Chunk, Document, DocumentStatus, LoginSession, User
+from docqa.ingestion.passages import Passage
+
+
+class DuplicateError(Exception):
+    """A unique value, such as an email address or a file hash, is already stored."""
+
+
+class UserRepository(ABC):
+    @abstractmethod
+    async def add(self, user: User) -> None:
+        """Raises DuplicateError if the email address is taken."""
+
+    @abstractmethod
+    async def get_by_email(self, email: str) -> User | None: ...
+
+    @abstractmethod
+    async def add_session(self, session: LoginSession, now: datetime) -> None:
+        """Store a login, and drop this user's expired ones."""
+
+    @abstractmethod
+    async def get_by_session(self, token_hash: str, now: datetime) -> User | None: ...
+
+    @abstractmethod
+    async def delete_session(self, token_hash: str) -> None: ...
 
 
 class DocumentRepository(ABC):
     @abstractmethod
-    async def add(self, document: Document) -> None: ...
+    async def add(self, document: Document) -> None:
+        """Raises DuplicateError if the owner already has this file."""
 
     @abstractmethod
-    async def get(self, document_id: uuid.UUID) -> Document | None: ...
+    async def get(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> Document | None: ...
 
     @abstractmethod
-    async def list_all(self) -> Sequence[Document]:
+    async def get_by_hash(self, sha256: str, owner_id: uuid.UUID) -> Document | None: ...
+
+    @abstractmethod
+    async def list_all(self, owner_id: uuid.UUID) -> Sequence[Document]:
         """Newest first."""
 
     @abstractmethod
-    async def delete(self, document_id: uuid.UUID) -> bool:
-        """Delete the document and its chunks. Returns False if it did not exist."""
+    async def list_chunks(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> Sequence[Chunk]:
+        """In reading order."""
+
+    @abstractmethod
+    async def delete(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+        """Delete the document and its chunks. Returns False if the owner has no such document."""
+
+    # --- Used by the worker, which acts for the system and not for a user ---
+
+    @abstractmethod
+    async def begin_processing(self, document_id: uuid.UUID) -> Document | None:
+        """Count one more attempt. Returns None if the document is gone or already finished."""
+
+    @abstractmethod
+    async def finish(self, document_id: uuid.UUID, passages: Sequence[Passage]) -> None:
+        """Replace the chunks and mark the document ready, all or nothing."""
+
+    @abstractmethod
+    async def fail(self, document_id: uuid.UUID, error: str) -> None: ...
+
+
+class PostgresUserRepository(UserRepository):
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    async def add(self, user: User) -> None:
+        try:
+            async with self._database.transaction() as session:
+                session.add(user)
+        except IntegrityError as exc:
+            if "uq_users_email" in str(exc.orig):
+                raise DuplicateError from exc
+            raise
+
+    async def get_by_email(self, email: str) -> User | None:
+        async with self._database.transaction() as session:
+            user: User | None = await session.scalar(select(User).where(User.email == email))
+            return user
+
+    async def add_session(self, session: LoginSession, now: datetime) -> None:
+        async with self._database.transaction() as db:
+            await db.execute(
+                delete(LoginSession).where(
+                    LoginSession.user_id == session.user_id, LoginSession.expires_at <= now
+                )
+            )
+            db.add(session)
+
+    async def get_by_session(self, token_hash: str, now: datetime) -> User | None:
+        async with self._database.transaction() as session:
+            user: User | None = await session.scalar(
+                select(User)
+                .join(LoginSession, LoginSession.user_id == User.id)
+                .where(LoginSession.token_hash == token_hash, LoginSession.expires_at > now)
+            )
+            return user
+
+    async def delete_session(self, token_hash: str) -> None:
+        async with self._database.transaction() as session:
+            await session.execute(delete(LoginSession).where(LoginSession.token_hash == token_hash))
 
 
 class PostgresDocumentRepository(DocumentRepository):
@@ -31,23 +122,92 @@ class PostgresDocumentRepository(DocumentRepository):
         self._database = database
 
     async def add(self, document: Document) -> None:
-        async with self._database.transaction() as session:
-            session.add(document)
+        try:
+            async with self._database.transaction() as session:
+                session.add(document)
+        except IntegrityError as exc:
+            if "uq_documents_owner_id_sha256" in str(exc.orig):
+                raise DuplicateError from exc
+            raise
 
-    async def get(self, document_id: uuid.UUID) -> Document | None:
+    async def get(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> Document | None:
         async with self._database.transaction() as session:
-            return await session.get(Document, document_id)
+            document: Document | None = await session.scalar(
+                select(Document).where(Document.id == document_id, Document.owner_id == owner_id)
+            )
+            return document
 
-    async def list_all(self) -> Sequence[Document]:
+    async def get_by_hash(self, sha256: str, owner_id: uuid.UUID) -> Document | None:
+        async with self._database.transaction() as session:
+            document: Document | None = await session.scalar(
+                select(Document).where(Document.sha256 == sha256, Document.owner_id == owner_id)
+            )
+            return document
+
+    async def list_all(self, owner_id: uuid.UUID) -> Sequence[Document]:
         async with self._database.transaction() as session:
             result = await session.scalars(
-                select(Document).order_by(Document.created_at.desc(), Document.id)
+                select(Document)
+                .where(Document.owner_id == owner_id)
+                .order_by(Document.created_at.desc(), Document.id)
             )
             return result.all()
 
-    async def delete(self, document_id: uuid.UUID) -> bool:
+    async def list_chunks(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> Sequence[Chunk]:
+        async with self._database.transaction() as session:
+            result = await session.scalars(
+                select(Chunk)
+                .join(Document, Document.id == Chunk.document_id)
+                .where(Chunk.document_id == document_id, Document.owner_id == owner_id)
+                .order_by(Chunk.ordinal)
+            )
+            return result.all()
+
+    async def delete(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
         async with self._database.transaction() as session:
             deleted = await session.scalar(
-                delete(Document).where(Document.id == document_id).returning(Document.id)
+                delete(Document)
+                .where(Document.id == document_id, Document.owner_id == owner_id)
+                .returning(Document.id)
             )
             return deleted is not None
+
+    async def begin_processing(self, document_id: uuid.UUID) -> Document | None:
+        async with self._database.transaction() as session:
+            document: Document | None = await session.scalar(
+                update(Document)
+                .where(
+                    Document.id == document_id,
+                    Document.status.in_([DocumentStatus.PENDING, DocumentStatus.PROCESSING]),
+                )
+                .values(status=DocumentStatus.PROCESSING, attempts=Document.attempts + 1)
+                .returning(Document)
+            )
+            return document
+
+    async def finish(self, document_id: uuid.UUID, passages: Sequence[Passage]) -> None:
+        async with self._database.transaction() as session:
+            # The row lock makes a second worker on the same document wait for this one.
+            document = await session.get(Document, document_id, with_for_update=True)
+            if document is None:
+                return  # The user deleted it while we were working.
+            await session.execute(delete(Chunk).where(Chunk.document_id == document_id))
+            session.add_all(
+                Chunk(
+                    document_id=document_id,
+                    ordinal=ordinal,
+                    content=passage.text,
+                    page_number=passage.page_number,
+                    heading=passage.heading,
+                )
+                for ordinal, passage in enumerate(passages)
+            )
+            document.status = DocumentStatus.READY
+
+    async def fail(self, document_id: uuid.UUID, error: str) -> None:
+        async with self._database.transaction() as session:
+            await session.execute(
+                update(Document)
+                .where(Document.id == document_id)
+                .values(status=DocumentStatus.FAILED, error=error)
+            )

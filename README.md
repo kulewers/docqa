@@ -9,33 +9,39 @@ Retrieval is written by hand on PostgreSQL and pgvector, without LangChain or Ll
 
 - [x] 1. Backend skeleton, configuration, logging, LLM client
 - [x] 2. PostgreSQL + pgvector in Docker, schema, migrations, integration tests
-- [ ] 3. Upload, PDF/Markdown parsing, chunking
+- [x] 3. User accounts, upload, PDF/Markdown parsing, chunking in a Celery worker
 - [ ] 4. Embeddings and vector search
 - [ ] 5. Cited answers with streaming
 - [ ] 6. Hybrid search (keywords + vectors) and "I don't know"
 - [ ] 7. Retrieval and answer evaluation
 - [ ] 8. React interface
 - [ ] 9. Agentic retrieval: the model plans and repeats its own searches
-- [ ] 10. Production Docker images and Traefik
+- [ ] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
 - [ ] 11. Metrics, logs and traces with the Grafana stack
 - [ ] 12. End-to-end tests and GitHub Actions CI/CD
 - [ ] 13. Deployment to a VPS or EC2, backups, hardening
-- [ ] 14. Comparison with a LangChain or LlamaIndex version
+- [ ] 14. LangChain and LlamaIndex as alternatives, chosen by configuration and compared
 
 ## Run the backend
 
-Needs [uv](https://docs.astral.sh/uv/), Docker, and a server that speaks the OpenAI chat API.
+Needs Docker and a server that speaks the OpenAI chat API.
 
 ```sh
-cd backend
-cp ../.env.example .env
-uv sync
-docker compose -f ../compose.yaml up -d --wait
-uv run alembic upgrade head
-uv run uvicorn docqa.main:create_app --factory --port 8000
+cp .env.example backend/.env
+docker compose up -d --build --wait
 ```
 
+Containers reach a model on this PC as `host.docker.internal`. Basalt refuses unknown host names, so
+add `"allowed-host": ["host.docker.internal"]` to the `server` part of its configuration.
+
 Open <http://localhost:8000/docs> for the API, or <http://localhost:8000/readyz> to check the LLM.
+
+## How an upload is processed
+
+1. The API checks the file, stores it, adds a `pending` document and puts a job in Redis.
+2. A Celery worker reads the text, cuts it into chunks and stores them. The document is now `ready`,
+   or `failed` with a reason.
+3. If a worker dies, the job is delivered again. After three failed attempts the document is given up.
 
 ## Where the model runs
 
@@ -49,9 +55,12 @@ Open <http://localhost:8000/docs> for the API, or <http://localhost:8000/readyz>
 
 ## Test
 
+Needs [uv](https://docs.astral.sh/uv/). Run these in `backend` after `uv sync`.
+
 ```sh
 uv run pytest                  # fast, no network
 uv run pytest -m integration   # real PostgreSQL in a throwaway container
+uv run pytest -m stack         # upload through the running compose stack
 uv run pytest -m live          # calls the real LLM
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```

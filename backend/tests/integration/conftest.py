@@ -30,5 +30,5 @@ async def database(alembic_config: Config) -> AsyncIterator[Database]:
     db = Database(DatabaseSettings(url=SecretStr(alembic_config.attributes["url"])))
     yield db
     async with db.transaction() as session:
-        await session.execute(text("TRUNCATE documents CASCADE"))
+        await session.execute(text("TRUNCATE users CASCADE"))
     await db.aclose()

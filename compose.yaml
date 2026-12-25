@@ -1,5 +1,20 @@
-# Services for local development. The production stack comes in a later step.
+# The local development stack. The production one comes in a later step.
 name: docqa
+
+x-backend: &backend
+  build: ./backend
+  image: docqa-backend
+  env_file: ./backend/.env
+  environment:
+    # Inside Docker, services find each other by name instead of through 127.0.0.1.
+    DOCQA_DB_URL: postgresql+asyncpg://docqa:docqa@db:5432/docqa
+    DOCQA_QUEUE_URL: redis://redis:6379/0
+    DOCQA_STORAGE_PATH: /data/files
+    DOCQA_LLM__BASE_URL: ${DOCKER_LLM_BASE_URL:-http://host.docker.internal:8080/v1}
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - files:/data
 
 services:
   db:
@@ -18,5 +33,54 @@ services:
       timeout: 3s
       retries: 10
 
+  redis:
+    image: redis:8-alpine
+    # Write every job to disk, so that queued uploads survive a restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "docqa.worker", "worker", "--concurrency", "2", "--loglevel", "WARNING"]
+    # Longer than the time limit of one job, so that a restart does not interrupt it.
+    stop_grace_period: 6m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
 volumes:
   db-data:
+  redis-data:
+  files:

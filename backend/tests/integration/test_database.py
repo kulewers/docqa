@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from alembic import command
@@ -9,15 +10,27 @@ from sqlalchemy.exc import IntegrityError
 
 from docqa.config import DatabaseSettings
 from docqa.db.database import Database
-from docqa.db.models import Chunk, Document
-from docqa.db.repositories import PostgresDocumentRepository
+from docqa.db.models import Chunk, Document, DocumentStatus, LoginSession, User
+from docqa.db.repositories import (
+    DuplicateError,
+    PostgresDocumentRepository,
+    PostgresUserRepository,
+)
+from docqa.ingestion.passages import Passage
 
 pytestmark = pytest.mark.integration
 
 
-def make_document(sha256: str = "abc", status: str = "pending") -> Document:
+async def add_user(database: Database, name: str = "anna") -> User:
+    user = User(email=f"{name}@example.com", password_hash="hash")
+    await PostgresUserRepository(database).add(user)
+    return user
+
+
+def make_document(owner: User, sha256: str = "abc", status: str = "pending") -> Document:
     return Document(
         id=uuid.uuid4(),
+        owner_id=owner.id,
         filename="manual.pdf",
         media_type="application/pdf",
         sha256=sha256,
@@ -40,43 +53,100 @@ async def test_pgvector_computes_cosine_distance(database: Database) -> None:
     assert distance == pytest.approx(1.0)
 
 
-async def test_add_get_and_list(database: Database) -> None:
+async def test_users_and_sessions(database: Database) -> None:
+    users = PostgresUserRepository(database)
+    anna = await add_user(database)
+    with pytest.raises(DuplicateError):
+        await add_user(database)
+
+    now = datetime.now(UTC)
+    old = LoginSession(token_hash="old", user_id=anna.id, expires_at=now + timedelta(days=1))
+    await users.add_session(old, now)
+    found = await users.get_by_session("old", now)
+    assert found is not None
+    assert found.email == "anna@example.com"
+
+    later = now + timedelta(days=2)
+    assert await users.get_by_session("old", later) is None
+    new = LoginSession(token_hash="new", user_id=anna.id, expires_at=later + timedelta(days=1))
+    await users.add_session(new, later)
+    async with database.transaction() as session:
+        assert (await session.scalars(select(LoginSession.token_hash))).all() == ["new"]
+    await users.delete_session("new")
+    assert await users.get_by_session("new", later) is None
+
+
+async def test_documents_belong_to_their_owner(database: Database) -> None:
     documents = PostgresDocumentRepository(database)
-    first, second = make_document("a"), make_document("b")
+    anna, bob = await add_user(database, "anna"), await add_user(database, "bob")
+    first, second = make_document(anna, "a"), make_document(anna, "b")
     await documents.add(first)
     await documents.add(second)
+    await documents.begin_processing(first.id)
+    await documents.finish(first.id, [Passage("text")])
 
-    loaded = await documents.get(first.id)
-    assert loaded is not None
-    assert loaded.filename == "manual.pdf"
-    assert loaded.created_at.tzinfo is not None
-    assert [d.id for d in await documents.list_all()] == [second.id, first.id]
+    assert [d.id for d in await documents.list_all(anna.id)] == [second.id, first.id]
+    assert await documents.get(first.id, anna.id) is not None
+    assert len(await documents.list_chunks(first.id, anna.id)) == 1
+
+    assert await documents.list_all(bob.id) == []
+    assert await documents.get(first.id, bob.id) is None
+    assert await documents.get_by_hash("a", bob.id) is None
+    assert await documents.list_chunks(first.id, bob.id) == []
+    assert await documents.delete(first.id, bob.id) is False
+
+
+async def test_duplicates_are_per_owner(database: Database) -> None:
+    documents = PostgresDocumentRepository(database)
+    anna, bob = await add_user(database, "anna"), await add_user(database, "bob")
+    await documents.add(make_document(anna))
+    with pytest.raises(DuplicateError):
+        await documents.add(make_document(anna))
+    await documents.add(make_document(bob))
+
+
+async def test_processing_twice_leaves_one_set_of_chunks(database: Database) -> None:
+    documents = PostgresDocumentRepository(database)
+    anna = await add_user(database)
+    document = make_document(anna)
+    await documents.add(document)
+
+    for attempt in (1, 2):  # As when the first worker dies and the job is delivered again.
+        started = await documents.begin_processing(document.id)
+        assert started is not None
+        assert (started.status, started.attempts) == (DocumentStatus.PROCESSING, attempt)
+    for _ in range(2):
+        await documents.finish(document.id, [Passage("one", page_number=1), Passage("two")])
+
+    chunks = await documents.list_chunks(document.id, anna.id)
+    assert [(c.ordinal, c.content, c.page_number) for c in chunks] == [
+        (0, "one", 1),
+        (1, "two", None),
+    ]
+    assert await documents.begin_processing(document.id) is None
+
+
+async def test_finishing_a_deleted_document_does_nothing(database: Database) -> None:
+    await PostgresDocumentRepository(database).finish(uuid.uuid4(), [Passage("text")])
 
 
 async def test_delete_also_removes_the_chunks(database: Database) -> None:
     documents = PostgresDocumentRepository(database)
-    document = make_document()
+    anna = await add_user(database)
+    document = make_document(anna)
     await documents.add(document)
-    async with database.transaction() as session:
-        session.add(Chunk(document_id=document.id, ordinal=0, content="A passage"))
+    await documents.finish(document.id, [Passage("text")])
 
-    assert await documents.delete(document.id) is True
-    assert await documents.delete(document.id) is False
+    assert await documents.delete(document.id, anna.id) is True
+    assert await documents.delete(document.id, anna.id) is False
     async with database.transaction() as session:
         assert await session.scalar(select(func.count()).select_from(Chunk)) == 0
 
 
-async def test_same_file_cannot_be_stored_twice(database: Database) -> None:
-    documents = PostgresDocumentRepository(database)
-    await documents.add(make_document("same"))
-    with pytest.raises(IntegrityError):
-        await documents.add(make_document("same"))
-    assert len(await documents.list_all()) == 1
-
-
 async def test_unknown_status_is_refused(database: Database) -> None:
+    anna = await add_user(database)
     with pytest.raises(IntegrityError):
-        await PostgresDocumentRepository(database).add(make_document(status="magic"))
+        await PostgresDocumentRepository(database).add(make_document(anna, status="magic"))
 
 
 async def test_availability(database: Database) -> None:

@@ -2,11 +2,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from docqa.main import build_app
-from tests.fakes import fake_container
+from tests.fakes import Fakes
 
 
 def test_liveness_ignores_outages() -> None:
-    client = TestClient(build_app(fake_container(llm_up=False, database_up=False)))
+    client = TestClient(build_app(Fakes(llm_up=False, database_up=False).container))
     response = client.get("/healthz")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
@@ -22,7 +22,7 @@ def test_liveness_ignores_outages() -> None:
     ],
 )
 def test_readiness(database_up: bool, llm_up: bool, code: int, status: str) -> None:
-    client = TestClient(build_app(fake_container(llm_up=llm_up, database_up=database_up)))
+    client = TestClient(build_app(Fakes(llm_up=llm_up, database_up=database_up).container))
     response = client.get("/readyz")
     assert response.status_code == code
     assert response.json() == {
@@ -33,6 +33,6 @@ def test_readiness(database_up: bool, llm_up: bool, code: int, status: str) -> N
 
 
 def test_each_response_has_its_own_request_id() -> None:
-    client = TestClient(build_app(fake_container()))
+    client = TestClient(build_app(Fakes().container))
     ids = {client.get("/healthz").headers["X-Request-ID"] for _ in range(2)}
     assert len(ids) == 2

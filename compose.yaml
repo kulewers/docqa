@@ -1,4 +1,4 @@
-# The local development stack. The production one comes in a later step.
+# The local development stack.
 name: docqa
 
 x-backend: &backend

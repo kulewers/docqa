@@ -4,16 +4,28 @@ version = "0.1.0"
 description = "Document Q&A with cited answers, built on hand-written retrieval"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
     "fastapi",
     "httpx",
     "pydantic",
     "pydantic-settings",
+    "sqlalchemy[asyncio]>=2.1.10",
     "structlog",
     "uvicorn[standard]",
 ]
 
 [dependency-groups]
-dev = ["httpx2", "mypy","pytest", "pytest-asyncio", "pytest-cov", "ruff"]
+dev = [
+    "asyncpg-stubs>=0.32.0",
+    "httpx2",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "ruff",
+    "testcontainers[postgres]>=4.16.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -35,11 +47,15 @@ select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "S", "RUF"]
 [tool.mypy]
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "tests"]
+files = ["src", "tests", "migrations"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-addopts = "-m 'not live' --strict-markers"
-markers = ["live: calls the real LLM server; run with `uv run pytest -m live`"]
+pythonpath = ["."]
+addopts = "-m 'not live and not integration' --strict-markers"
+markers = [
+    "integration: needs Docker; run with `uv run pytest -m integration`",
+    "live: calls the real LLM server; run with `uv run pytest -m live`",
+]

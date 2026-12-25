@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from docqa.config import Settings
 from docqa.llm.base import Message
-from docqa.main import build_http_client, build_llm
+from docqa.llm.providers import create_llm
 
 pytestmark = pytest.mark.live
 
@@ -23,15 +23,17 @@ class GroundedReply(BaseModel):
 
 
 async def ask(question: str) -> GroundedReply:
-    settings = Settings()
-    async with build_http_client(settings) as http:
-        return await build_llm(settings, http).generate(
+    llm = create_llm(Settings().llm)
+    try:
+        return await llm.generate(
             [
                 Message(role="system", content=SYSTEM),
                 Message(role="user", content=f"{PASSAGES}\n\nQuestion: {question}"),
             ],
             GroundedReply,
         )
+    finally:
+        await llm.aclose()
 
 
 async def test_answers_and_cites_the_right_passage() -> None:

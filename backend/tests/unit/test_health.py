@@ -1,41 +1,38 @@
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
 
-from docqa.llm.base import Message
-from docqa.main import create_app
-
-
-class FakeLLM:
-    def __init__(self, *, available: bool) -> None:
-        self.available = available
-
-    async def generate[T: BaseModel](self, messages: list[Message], output: type[T]) -> T:
-        raise NotImplementedError
-
-    async def is_available(self) -> bool:
-        return self.available
+from docqa.main import build_app
+from tests.fakes import fake_container
 
 
-def test_liveness_ignores_an_llm_outage() -> None:
-    with TestClient(create_app(llm=FakeLLM(available=False))) as client:
-        response = client.get("/healthz")
+def test_liveness_ignores_outages() -> None:
+    client = TestClient(build_app(fake_container(llm_up=False, database_up=False)))
+    response = client.get("/healthz")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
 @pytest.mark.parametrize(
-    ("available", "expected"),
-    [(True, {"status": "ok", "llm": "up"}), (False, {"status": "degraded", "llm": "down"})],
+    ("database_up", "llm_up", "code", "status"),
+    [
+        (True, True, 200, "ok"),
+        (True, False, 200, "degraded"),
+        (False, True, 503, "unavailable"),
+        (False, False, 503, "unavailable"),
+    ],
 )
-def test_readiness_reports_the_llm(available: bool, expected: dict[str, str]) -> None:
-    with TestClient(create_app(llm=FakeLLM(available=available))) as client:
-        response = client.get("/readyz")
-    assert response.status_code == 200
-    assert response.json() == expected
+def test_readiness(database_up: bool, llm_up: bool, code: int, status: str) -> None:
+    client = TestClient(build_app(fake_container(llm_up=llm_up, database_up=database_up)))
+    response = client.get("/readyz")
+    assert response.status_code == code
+    assert response.json() == {
+        "status": status,
+        "database": "up" if database_up else "down",
+        "llm": "up" if llm_up else "down",
+    }
 
 
 def test_each_response_has_its_own_request_id() -> None:
-    with TestClient(create_app(llm=FakeLLM(available=True))) as client:
-        ids = {client.get("/healthz").headers["X-Request-ID"] for _ in range(2)}
+    client = TestClient(build_app(fake_container()))
+    ids = {client.get("/healthz").headers["X-Request-ID"] for _ in range(2)}
     assert len(ids) == 2

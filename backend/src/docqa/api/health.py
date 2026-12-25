@@ -1,9 +1,10 @@
+import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Response
 from pydantic import BaseModel
 
-from docqa.llm.base import LLMClient
+from docqa.api.dependencies import DatabaseDep, LLMDep
 
 router = APIRouter(tags=["health"])
 
@@ -13,7 +14,8 @@ class Liveness(BaseModel):
 
 
 class Readiness(BaseModel):
-    status: Literal["ok", "degraded"]
+    status: Literal["ok", "degraded", "unavailable"]
+    database: Literal["up", "down"]
     llm: Literal["up", "down"]
 
 
@@ -23,10 +25,14 @@ async def healthz() -> Liveness:
     return Liveness()
 
 
-@router.get("/readyz")
-async def readyz(request: Request) -> Readiness:
-    """Can we serve traffic? Without the LLM we still can, but without generated answers."""
-    llm: LLMClient = request.app.state.llm
-    if await llm.is_available():
-        return Readiness(status="ok", llm="up")
-    return Readiness(status="degraded", llm="down")
+@router.get("/readyz", responses={503: {"model": Readiness}})
+async def readyz(response: Response, database: DatabaseDep, llm: LLMDep) -> Readiness:
+    """Can we serve traffic? Nothing works without the database; most things do without the LLM."""
+    database_up, llm_up = await asyncio.gather(database.is_available(), llm.is_available())
+    if not database_up:
+        response.status_code = 503
+    return Readiness(
+        status="unavailable" if not database_up else "ok" if llm_up else "degraded",
+        database="up" if database_up else "down",
+        llm="up" if llm_up else "down",
+    )

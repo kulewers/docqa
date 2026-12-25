@@ -15,6 +15,7 @@ from docqa.answering.prompts import (
     answer_messages,
     rewrite_messages,
 )
+from docqa.answering.quotes import contains_quote
 from docqa.config import AnsweringSettings
 from docqa.db.models import Turn
 from docqa.db.repositories import ConversationRepository
@@ -32,13 +33,18 @@ class ConversationNotFoundError(Exception):
 
 
 class Citation(BaseModel):
-    """A copy of the passage an answer is based on."""
+    """A copy of the passage an answer is based on.
+
+    When the document is deleted, only the file name and the page are kept.
+    """
 
     document_id: uuid.UUID
     filename: str
     page_number: int | None
     heading: str | None
-    content: str
+    content: str | None
+    # The exact words that support the answer. Answers from before version 0005 have none.
+    quotes: list[str] = []
 
 
 @dataclass(frozen=True)
@@ -145,13 +151,19 @@ class AnswerService:
 
     @staticmethod
     def _check(evidence: Evidence, passages: Sequence[SearchHit]) -> list[Citation]:
-        """Keep citations of passages that were really supplied. None left means no answer."""
+        """Keep the quotes that really are in the passage they name. None left means no answer."""
         if not evidence.answerable:
             return []
-        numbers = list(dict.fromkeys(evidence.citations))
-        valid = [number for number in numbers if 1 <= number <= len(passages)]
-        if len(valid) < len(numbers) or not valid:
-            log.warning("bad_citations", cited=numbers[:20], passages=len(passages))
+        quotes: dict[int, list[str]] = {}
+        dropped = 0
+        for citation in evidence.citations:
+            number, quote = citation.passage, _storable(citation.quote)
+            if 1 <= number <= len(passages) and contains_quote(passages[number - 1].content, quote):
+                quotes.setdefault(number, []).append(quote)
+            else:
+                dropped += 1
+        if dropped or not quotes:
+            log.warning("bad_citations", dropped=dropped, kept=len(quotes))
         return [
             Citation(
                 document_id=passage.document_id,
@@ -159,8 +171,9 @@ class AnswerService:
                 page_number=passage.page_number,
                 heading=passage.heading,
                 content=passage.content,
+                quotes=list(dict.fromkeys(found)),
             )
-            for passage in (passages[number - 1] for number in valid)
+            for passage, found in ((passages[number - 1], q) for number, q in quotes.items())
         ]
 
 

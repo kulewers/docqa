@@ -6,7 +6,17 @@ from enum import StrEnum
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, MetaData, Text, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    MetaData,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -78,7 +88,17 @@ class Document(Base):
 
 class Chunk(Base):
     __tablename__ = "chunks"
-    __table_args__ = (UniqueConstraint("document_id", "ordinal"),)
+    __table_args__ = (
+        UniqueConstraint("document_id", "ordinal"),
+        # Keyword search. The query in retrieval/search.py must repeat this expression.
+        Index(
+            "ix_chunks_bm25",
+            # Spelled the way PostgreSQL stores it, or the migration check sees a difference.
+            text("((COALESCE(heading, ''::text) || ' '::text) || content)"),
+            postgresql_using="bm25",
+            postgresql_with={"text_config": "'english'"},
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
@@ -123,6 +143,7 @@ class Turn(Base):
     answerable: Mapped[bool]
     answer: Mapped[str] = mapped_column(Text)
     # Copies of the passages and not references, because processing a document again replaces its
-    # chunks, and an old answer should still show what it was based on.
+    # chunks, and an old answer should still show what it was based on. Deleting the document
+    # removes the copied text, and leaves only the file name and page.
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -3,13 +3,16 @@
 Methods that serve a user take `owner_id`, so forgetting the ownership check is a type error.
 """
 
+import json
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from docqa.db.database import Database
 from docqa.db.models import (
@@ -69,7 +72,10 @@ class DocumentRepository(ABC):
 
     @abstractmethod
     async def delete(self, document_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
-        """Delete the document and its chunks. Returns False if the owner has no such document."""
+        """Delete the document, its chunks and what conversations quote from it.
+
+        Returns False if the owner has no such document.
+        """
 
     # --- Used by the worker, which acts for the system and not for a user ---
 
@@ -114,11 +120,38 @@ class ConversationRepository(ABC):
 
     @abstractmethod
     async def add_turn(self, turn: Turn, owner_id: uuid.UUID) -> bool:
-        """Number the turn and store it. Returns False if the owner has no such conversation."""
+        """Number the turn and store it. Returns False if the owner has no such conversation.
+
+        Text cited from a document that was deleted meanwhile is removed from the turn.
+        """
 
     @abstractmethod
     async def delete(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
         """Returns False if the owner has no such conversation."""
+
+
+# What is left of a citation when its document is deleted: the file name and the page.
+_WITHOUT_TEXT: dict[str, Any] = {"heading": None, "content": None, "quotes": []}
+
+REMOVE_CITED_TEXT = text("""
+    UPDATE turns AS t
+    SET citations = (
+        SELECT jsonb_agg(
+            CASE WHEN c.value ->> 'document_id' = CAST(:document_id AS text)
+                 THEN c.value || CAST(:without_text AS jsonb)
+                 ELSE c.value
+            END
+            ORDER BY c.position
+        )
+        FROM jsonb_array_elements(t.citations) WITH ORDINALITY AS c(value, position)
+    )
+    FROM conversations
+    WHERE conversations.id = t.conversation_id
+      AND conversations.owner_id = :owner_id
+      AND t.citations @> jsonb_build_array(
+          jsonb_build_object('document_id', CAST(:document_id AS text))
+      )
+""")
 
 
 class PostgresUserRepository(UserRepository):
@@ -215,7 +248,18 @@ class PostgresDocumentRepository(DocumentRepository):
                 .where(Document.id == document_id, Document.owner_id == owner_id)
                 .returning(Document.id)
             )
-            return deleted is not None
+            if deleted is None:
+                return False
+            # A second statement, so that it also sees a turn that made the first one wait.
+            await session.execute(
+                REMOVE_CITED_TEXT,
+                {
+                    "document_id": str(document_id),
+                    "owner_id": owner_id,
+                    "without_text": json.dumps(_WITHOUT_TEXT),
+                },
+            )
+            return True
 
     async def begin_processing(self, document_id: uuid.UUID) -> Document | None:
         async with self._database.transaction() as session:
@@ -339,8 +383,24 @@ class PostgresConversationRepository(ConversationRepository):
             turn.ordinal = 0 if highest is None else highest + 1
             if conversation.title is None:
                 conversation.title = turn.question
+            turn.citations = await self._without_deleted(session, turn.citations)
             session.add(turn)
             return True
+
+    @staticmethod
+    async def _without_deleted(
+        session: AsyncSession, citations: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        cited = {uuid.UUID(citation["document_id"]) for citation in citations}
+        # The lock makes a deletion wait until this turn is stored, and then it cleans the turn too.
+        result = await session.scalars(
+            select(Document.id)
+            .where(Document.id.in_(cited))
+            .order_by(Document.id)
+            .with_for_update(read=True, key_share=True)
+        )
+        existing = {str(document_id) for document_id in result}
+        return [c if c["document_id"] in existing else c | _WITHOUT_TEXT for c in citations]
 
     async def delete(self, conversation_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
         async with self._database.transaction() as session:

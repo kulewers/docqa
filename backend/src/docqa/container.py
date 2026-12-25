@@ -34,7 +34,12 @@ from docqa.ingestion.service import DocumentProcessor, DocumentService
 from docqa.ingestion.storage import LocalFileStorage
 from docqa.llm.base import LLMClient
 from docqa.llm.providers import create_llm
-from docqa.retrieval.retriever import Retriever, VectorRetriever
+from docqa.retrieval.retriever import (
+    HybridRetriever,
+    KeywordRetriever,
+    Retriever,
+    VectorRetriever,
+)
 from docqa.retrieval.search import PostgresChunkSearch
 
 
@@ -72,7 +77,8 @@ async def open_container(
     database = Database(database_settings)
     documents = PostgresDocumentRepository(database)
     conversations = PostgresConversationRepository(database)
-    retriever = VectorRetriever(embedder, PostgresChunkSearch(database))
+    search = PostgresChunkSearch(database)
+    retriever = HybridRetriever(VectorRetriever(embedder, search), KeywordRetriever(search))
     try:
         yield Container(
             llm=llm,

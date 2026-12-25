@@ -12,14 +12,18 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - **LLM hosting:** `self_hosted`, `tunnel` and `hosted` are all supported. They differ in how they treat
   failure.
 - **Stack:** Python 3.12 with uv, FastAPI, SQLAlchemy (async) with asyncpg, Alembic, PostgreSQL 17 with
-  pgvector, Celery with Redis, structlog. Planned: React with TypeScript, Traefik, the Grafana stack,
-  GitHub Actions, one VPS or EC2 instance with Docker Compose.
+  pgvector and pg_textsearch (image in `database/`), Celery with Redis, structlog. Planned: React with
+  TypeScript, Traefik, the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
 - **Accounts:** documents are private to their owner. Every repository method that serves a user takes
   `owner_id`. Logins are revocable tokens in an HttpOnly cookie, not JWTs.
 - **Embeddings:** `bge-small-en-v1.5` (English only, 384 dimensions) on ONNX Runtime.
 - **Answers:** the model names its evidence before the text, so the verdict is final before anything is
   shown. Answers are based on passages only; history is used only to rewrite a follow-up.
-- **Search is exact, without an HNSW index.** The reason is in `retrieval/search.py`.
+- **Search is hybrid:** vectors and BM25 keywords, merged by `HybridRetriever` with
+  reciprocal rank fusion.
+- **Vector search is exact, without an HNSW index.** The reason is in `retrieval/search.py`.
+- **"I don't know":** every citation needs an exact quote that `answering/quotes.py` finds in
+  the passage.
 
 ## Code map (`backend/src/docqa`)
 
@@ -76,7 +80,10 @@ A change is done when all of them pass.
 - With Redis down, an upload takes about 12 seconds to return 503.
 - Files are stored on a local volume. `FileStorage` is ready for an S3 version.
 - Scanned PDFs are refused (no OCR), and email addresses are not verified.
-- Citations are copies, so conversations still quote a document after it is deleted.
+- After a document is deleted, its quotes are gone from conversations, but the answers remain.
+- BM25 counts how rare a word is over the chunks of all users, so they slightly influence each other's
+  ranking. The BM25 score itself is never sent to a client.
+- Keyword search is English only, like the embedding model.
 - Rarely, the local test model answers in another language than the question. No temperature is sent.
-- A valid citation proves that the passage was supplied, not that it supports the answer.
+- A valid quote proves that the words are in the document, not that they support the answer.
 - `worker.py` is covered only by the stack tests.

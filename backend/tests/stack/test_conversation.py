@@ -41,7 +41,9 @@ def test_a_conversation_with_a_follow_up(client: httpx.Client) -> None:
     events = ask(client, url, "How long is the warranty of the X200 pump?")
     names = [name for name, _ in events]
     assert (names[0], names[-1], set(names[1:-1])) == ("start", "done", {"text"})
-    assert [c["page_number"] for c in events[0][1]["citations"]] == [2]
+    [citation] = events[0][1]["citations"]
+    assert citation["page_number"] == 2
+    assert "24 month" in citation["quotes"][0]
     assert "24" in events[-1][1]["answer"]
 
     follow_up = ask(client, url, "And how heavy is it?")
@@ -54,3 +56,11 @@ def test_a_conversation_with_a_follow_up(client: httpx.Client) -> None:
 
     turns = client.get(url).json()["turns"]
     assert turns == [events[-1][1], follow_up[-1][1], unknown[-1][1]]
+
+    # Deleting the document takes its text out of the conversation, but not the answers.
+    assert client.delete(f"/api/documents/{document['id']}").status_code == 204
+    turn = client.get(url).json()["turns"][0]
+    assert turn["answer"] == events[-1][1]["answer"]
+    [citation] = turn["citations"]
+    assert (citation["filename"], citation["page_number"]) == ("manual.pdf", 2)
+    assert (citation["content"], citation["quotes"]) == (None, [])

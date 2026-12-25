@@ -31,6 +31,8 @@ def test_a_pdf_becomes_chunks_with_page_numbers(client: httpx.Client) -> None:
     query = {"query": "How heavy is it?"}
     [best, *_] = client.post("/api/search", json=query).json()
     assert (best["document_id"], best["page_number"]) == (document["id"], 1)
+    [best, *_] = client.post("/api/search", json={"query": "warranties"}).json()
+    assert best["page_number"] == 2
 
     assert client.delete(url).status_code == 204
     assert client.post("/api/search", json=query).json() == []

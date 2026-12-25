@@ -22,6 +22,7 @@ class SearchResult(BaseModel):
     content: str
     page_number: int | None
     heading: str | None
+    # Only orders the results of one search. It does not say how good a match is.
     score: float
 
 

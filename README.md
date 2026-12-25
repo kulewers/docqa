@@ -3,7 +3,7 @@
 Upload PDF or Markdown files, ask questions, and get answers that cite their source passages.
 When the documents do not contain the answer, it says so.
 
-Retrieval is written by hand on PostgreSQL and pgvector, without LangChain or LlamaIndex.
+Retrieval is written by hand on PostgreSQL with pgvector and BM25, without LangChain or LlamaIndex.
 
 ## Status
 
@@ -12,7 +12,7 @@ Retrieval is written by hand on PostgreSQL and pgvector, without LangChain or Ll
 - [x] 3. User accounts, upload, PDF/Markdown parsing, chunking in a Celery worker
 - [x] 4. Embeddings and vector search
 - [x] 5. Cited answers with streaming
-- [ ] 6. Hybrid search (keywords + vectors) and "I don't know"
+- [x] 6. Hybrid search (keywords + vectors) and "I don't know"
 - [ ] 7. Retrieval and answer evaluation
 - [ ] 8. React interface
 - [ ] 9. Agentic retrieval: the model plans and repeats its own searches
@@ -45,12 +45,21 @@ Open <http://localhost:8000/docs> for the API, or <http://localhost:8000/readyz>
 
 ## Search
 
-`POST /api/search` turns the question into a vector and returns the closest chunks by cosine
-similarity. The model is [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) (English,
+`POST /api/search` searches in two ways and merges the results:
+
+- **By meaning:** the question becomes a vector, compared with every chunk by cosine similarity. "How
+  heavy is it?" finds "The pump weighs 14 kg".
+- **By keywords:** BM25 from [pg_textsearch](https://github.com/timescale/pg_textsearch) (PostgreSQL
+  license) ranks chunks that share words with the question. "E-42" finds exactly that code.
+
+Reciprocal rank fusion merges the two lists by position, because their scores cannot be compared. The
+database image in `database/` adds the extension to the official pgvector image.
+
+The embedding model is [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) (English,
 MIT license). It runs on the CPU inside our own containers and is built into the image.
 
-Search compares every chunk of the user, without an approximate index. On a development PC this took
-23 ms for 50,000 chunks.
+The vector search compares every chunk of the user, without an approximate index. On a development PC
+this took 23 ms for 50,000 chunks.
 
 After an upgrade that changes the embedding model, or from a version without vectors, run
 `docker compose exec api python -m docqa.reindex`.
@@ -69,8 +78,11 @@ it. The answer arrives as server-sent events:
 
 1. A follow-up such as "And how heavy is it?" is first rewritten into a question that stands alone.
 2. Search finds the passages, and the model must name its evidence before it writes the answer.
-3. Citations of passages that were not supplied are dropped. If none are left, the model's text is never
-   shown, and the user reads that the documents have no answer.
+3. Every citation needs an exact quote, and code checks that the quote is in that passage. If no citation
+   is left, the model's text is never shown, and the user reads that the documents have no answer.
+
+Deleting a document also removes its quotes from conversations. The answers, the file name and the page
+stay.
 
 If the LLM fails before the first event, the response is a normal HTTP error (502, 503 or 504). Search
 works without the LLM.

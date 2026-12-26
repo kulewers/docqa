@@ -205,3 +205,14 @@ test("the next user never sees the previous one's data", async () => {
   expect(await screen.findByText("bob@example.com")).toBeInTheDocument();
   expect(screen.queryByText("pump.md")).toBeNull();
 });
+
+test("too many attempts are explained, although the proxy sends plain text", async () => {
+  stubApi({
+    [ME]: () => problem(401, "Not logged in"),
+    "POST /api/auth/login": () => new Response("Too Many Requests", { status: 429 }),
+  });
+  const user = open("/");
+  await user.type(await screen.findByLabelText("Email address"), USER.email);
+  await user.type(screen.getByLabelText("Password"), "correct horse{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Please wait a minute");
+});

@@ -13,10 +13,12 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
   failure.
 - **Stack:** Python 3.12 with uv, FastAPI, SQLAlchemy (async) with asyncpg, Alembic, PostgreSQL 17 with
   pgvector and pg_textsearch (image in `database/`), Celery with Redis, structlog. Interface: React with
-  TypeScript, Vite, Tailwind CSS, shadcn/ui and TanStack Query. Planned: Traefik,
-  the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
+  TypeScript, Vite, Tailwind CSS, shadcn/ui and TanStack Query. Production:
+  Traefik and nginx. Planned: the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
 - **One address:** the browser reaches the interface and `/api` on the same origin. Vite forwards `/api`
-  in development, and Traefik will do it in production. There are no CORS rules, on purpose.
+  in development, and Traefik in production. There are no CORS rules, on purpose.
+- **Two stacks:** `compose.yaml` for development, `compose.prod.yaml` for production, each with its own data.
+  Traefik reads its routes from `deploy/traefik/routes.yaml` and never gets the Docker socket.
 - **Accounts:** documents are private to their owner. Every repository method that serves a user takes
   `owner_id`. Logins are revocable tokens in an HttpOnly cookie, not JWTs.
 - **Embeddings:** `bge-small-en-v1.5` (English only, 384 dimensions) on ONNX Runtime.
@@ -36,6 +38,8 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - `container.py`: composition root for the API (`open_container`) and the worker (`open_processor`).
 - `config.py`: one settings class per concern, all from `DOCQA_*` variables.
 - `api/`: routes under `/api`, except `/healthz` and `/readyz`. `api/dependencies.py` has the `Depends`.
+- `api/limits.py`: refuses large request bodies. Traefik could do this only by buffering, which breaks the
+  answer stream.
 - `llm/`: `LLMClient.generate(messages, output_model)` returns a validated Pydantic object.
   `stream(messages, head)` returns a validated `head` first, then text in pieces (`streaming.py`).
 - `answering/`: `strategies.py` decides which searches to run. `service.py` turns a
@@ -72,6 +76,7 @@ uv run pytest -m model         # needs the downloaded embedding model, see READM
 uv run pytest -m evaluation    # search quality, needs Docker and the embedding model
 uv run pytest -m live          # needs the LLM server
 uv run pytest -m stack         # needs the running compose stack and the LLM server
+uv run pytest -m production    # needs the production stack and DOCQA_STACK_URL=https://localhost
 ```
 
 And in `frontend`: `npm run check`, `npm test` and `npm run build`. Start it with `npm run dev`.
@@ -93,20 +98,23 @@ A change is done when all of them pass.
   the answer stream are not part of OpenAPI: change `frontend/src/api/types.ts` by hand.
 - After a change to `answering/quotes.py`, change `frontend/src/chat/highlight.ts` too.
 - Show uploaded text and answers as plain text, never as HTML.
-- Never commit `.env`. When a setting is added, update `.env.example`, and `compose.yaml` if the value
-  differs inside Docker.
+- A new route that is expensive or can be abused needs a limit in `deploy/traefik/routes.yaml`. A route
+  outside `/api` is not public in production.
+- Never commit `.env` or `.env.production`. When a setting is added, update both example files, and both
+  Compose files if the value differs inside Docker.
 - Check the installed version of a library instead of guessing its API, and do not silence mypy to get
   past it.
 - The Celery worker runs in Docker, because its process pool does not work on Windows.
 
 ## Known gaps
 
-- The interface runs only on the Vite development server until Traefik serves the build.
+- Certificates from Let's Encrypt are configured but not tested, because that needs a public domain.
+- Rate limits count per address, so people behind one shared address share them. Docker Desktop hides the
+  real addresses: there, all visitors count as one.
 - TypeScript stays at 6.0 until typescript-eslint supports 7.
 - The interface has no automated test in a real browser yet.
 - `tunnel` and `hosted` have only been tested with simulated servers.
-- FastAPI reads a whole upload before it checks the login. Traefik needs a request size limit, and rate
-  limits for login and registration.
+- FastAPI reads a whole upload before it checks the login. The size limit keeps this harmless.
 - With Redis down, an upload takes about 12 seconds to return 503.
 - Files are stored on a local volume. `FileStorage` is ready for an S3 version.
 - Scanned PDFs are refused (no OCR), and email addresses are not verified.

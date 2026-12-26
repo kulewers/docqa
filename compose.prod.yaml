@@ -1,0 +1,160 @@
+# The production stack. Only Traefik is reachable from outside.
+#
+#   docker compose --env-file .env.production -f compose.prod.yaml up -d --build --wait
+name: docqa-prod
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    options: { max-size: 10m, max-file: "3" }
+
+x-backend: &backend
+  <<: *service
+  build: ./backend
+  image: docqa-backend
+  cap_drop: [ALL]
+  env_file: .env.production
+  environment:
+    DOCQA_DB_URL: postgresql+asyncpg://docqa:${POSTGRES_PASSWORD:?Set it in .env.production}@db:5432/docqa
+    DOCQA_QUEUE_URL: redis://redis:6379/0
+    DOCQA_STORAGE_PATH: /data/files
+    DOCQA_EMBEDDING_MODEL_DIR: /models/bge-small-en-v1.5
+    DOCQA_AUTH_COOKIE_SECURE: "true"
+  volumes:
+    - files:/data
+  networks: [internal]
+
+services:
+  traefik:
+    <<: *service
+    image: traefik:v3.8.3
+    cap_drop: [ALL]
+    command:
+      - --entrypoints.http.address=:80
+      - --entrypoints.http.http.redirections.entrypoint.to=https
+      - --entrypoints.https.address=:443
+      - --entrypoints.https.asdefault=true
+      # The time to receive a whole request. A large upload over a slow line needs more than a minute.
+      - --entrypoints.https.transport.respondingtimeouts.readtimeout=300s
+      # Routes come from a file. Reading them from Docker would need its socket, and whoever controls
+      # that socket controls the whole server.
+      - --providers.file.filename=/etc/traefik/routes.yaml
+      - --certificatesresolvers.letsencrypt.acme.email=${DOCQA_ACME_EMAIL:-}
+      - --certificatesresolvers.letsencrypt.acme.storage=/certificates/acme.json
+      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --ping=true
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+    environment:
+      DOCQA_DOMAIN: ${DOCQA_DOMAIN:?Set it in .env.production}
+      DOCQA_ACME_EMAIL: ${DOCQA_ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/traefik/routes.yaml:/etc/traefik/routes.yaml:ro
+      - certificates:/certificates
+    networks: [edge]
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    <<: *service
+    build: ./frontend
+    image: docqa-frontend
+    cap_drop: [ALL]
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *backend
+    # The only one in both networks. It needs `edge` for Traefik and to reach the language model.
+    networks: [edge, internal]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "docqa.worker", "worker", "--concurrency", "2", "--loglevel", "WARNING"]
+    # Longer than the time limit of one job, so that a restart does not interrupt it.
+    stop_grace_period: 17m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    <<: *service
+    build: ./database
+    image: docqa-database
+    environment:
+      POSTGRES_USER: docqa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set it in .env.production}
+      POSTGRES_DB: docqa
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      # Over the network: during its first start, the database accepts only local connections.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "docqa", "-d", "docqa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    <<: *service
+    image: redis:8-alpine
+    # Write every job to disk, so that queued uploads survive a restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  edge:
+  # No way out to the internet, and no way in.
+  internal:
+    internal: true
+
+volumes:
+  db-data:
+  redis-data:
+  files:
+  certificates:

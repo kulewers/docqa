@@ -41,6 +41,7 @@ async function describe(response: Response): Promise<string> {
     const messages = detail.map((item: { msg?: string }) => item.msg).filter(Boolean);
     if (messages.length > 0) return messages.join(". ");
   }
+  if (response.status === 429) return "Too many attempts. Please wait a minute and try again.";
   if (response.status === 413) return "The file is too large";
   return "Something went wrong. Please try again.";
 }

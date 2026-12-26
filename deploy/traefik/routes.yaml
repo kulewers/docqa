@@ -1,0 +1,79 @@
+# Where requests go, and what is checked on the way. The placeholders are filled in by Traefik.
+http:
+  routers:
+    # Only /api is public. The API documentation and the health checks stay inside.
+    api:
+      rule: "Host(`{{ env "DOCQA_DOMAIN" }}`) && PathPrefix(`/api/`)"
+      service: api
+      middlewares: [security-headers, api-limit]
+      tls: &tls
+        {{ if env "DOCQA_ACME_EMAIL" }}
+        certResolver: letsencrypt
+        {{ else }}
+        options: default
+        {{ end }}
+    login:
+      rule: "Host(`{{ env "DOCQA_DOMAIN" }}`) && Path(`/api/auth/login`)"
+      service: api
+      middlewares: [security-headers, login-limit]
+      tls: *tls
+    register:
+      rule: "Host(`{{ env "DOCQA_DOMAIN" }}`) && Path(`/api/auth/register`)"
+      service: api
+      middlewares: [security-headers, register-limit]
+      tls: *tls
+    questions:
+      rule: "Host(`{{ env "DOCQA_DOMAIN" }}`) && PathRegexp(`^/api/conversations/[^/]+/questions$`)"
+      service: api
+      middlewares: [security-headers, question-limit]
+      tls: *tls
+    web:
+      rule: "Host(`{{ env "DOCQA_DOMAIN" }}`)"
+      service: web
+      middlewares: [security-headers]
+      tls: *tls
+
+  services:
+    api:
+      loadBalancer:
+        servers:
+          - url: "http://api:8000"
+        # Send every piece of an answer on at once.
+        responseForwarding:
+          flushInterval: "-1ms"
+    web:
+      loadBalancer:
+        servers:
+          - url: "http://web:8080"
+
+  # Every limit counts per visitor. An IPv6 visitor owns a whole /64 network, so that counts as one.
+  middlewares:
+    api-limit:
+      rateLimit: { average: 20, period: 1s, burst: 60, sourceCriterion: &visitor { ipStrategy: { ipv6Subnet: 64 } } }
+    # Checking a password is slow on purpose. This also stops guessing.
+    login-limit:
+      rateLimit: { average: 10, period: 1m, burst: 10, sourceCriterion: *visitor }
+    register-limit:
+      rateLimit: { average: 20, period: 1h, burst: 10, sourceCriterion: *visitor }
+    # Every question keeps the language model busy for seconds.
+    question-limit:
+      rateLimit: { average: 20, period: 1m, burst: 10, sourceCriterion: *visitor }
+
+    security-headers:
+      headers:
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: same-origin
+        # Scripts only from our own files, so injected ones do not run. The dialogs add a style element.
+        contentSecurityPolicy: "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        customResponseHeaders:
+          Server: ""
+        {{ if env "DOCQA_ACME_EMAIL" }}
+        # Only with a real certificate: browsers then refuse plain HTTP for this address for a year.
+        stsSeconds: 31536000
+        {{ end }}
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12

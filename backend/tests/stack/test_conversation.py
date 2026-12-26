@@ -16,19 +16,22 @@ pytestmark = pytest.mark.stack
 @pytest.fixture
 def client() -> Iterator[httpx.Client]:
     with new_user() as http:
-        if http.get("/readyz").json()["llm"] != "up":
+        # The production stack does not show this page, and needs the LLM.
+        ready = http.get("/readyz")
+        if "json" in ready.headers["content-type"] and ready.json()["llm"] != "up":
             pytest.skip("The LLM server is not running")
         yield http
 
 
 def ask(client: httpx.Client, url: str, question: str) -> list[tuple[str, Any]]:
+    """Without the further searches, because the model decides whether there are any."""
     events, name = [], ""
     with client.stream("POST", f"{url}/questions", json={"question": question}) as response:
         assert response.status_code == 200
         for line in response.iter_lines():
             if line.startswith("event: "):
                 name = line.removeprefix("event: ")
-            elif line.startswith("data: "):
+            elif line.startswith("data: ") and name != "searching":
                 events.append((name, json.loads(line.removeprefix("data: "))))
     return events
 

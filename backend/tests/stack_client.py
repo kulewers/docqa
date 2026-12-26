@@ -10,13 +10,20 @@ from typing import Any
 import httpx
 import pytest
 
+BASE_URL = os.environ.get("DOCQA_STACK_URL", "http://127.0.0.1:8000")
+
+
+def stack_client() -> httpx.Client:
+    # On a development PC, the production stack has a self-signed certificate.
+    is_local = httpx.URL(BASE_URL).host in ("localhost", "127.0.0.1")
+    return httpx.Client(base_url=BASE_URL, timeout=60, verify=not is_local)
+
 
 @contextmanager
 def new_user() -> Iterator[httpx.Client]:
     """A client that is logged in as a new user."""
-    base_url = os.environ.get("DOCQA_STACK_URL", "http://127.0.0.1:8000")
     account = {"email": f"{uuid.uuid4().hex}@example.com", "password": "correct horse"}
-    with httpx.Client(base_url=base_url, timeout=60) as http:
+    with stack_client() as http:
         http.post("/api/auth/register", json=account).raise_for_status()
         http.post("/api/auth/login", json=account).raise_for_status()
         yield http

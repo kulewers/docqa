@@ -16,7 +16,7 @@ Retrieval is written by hand on PostgreSQL with pgvector and BM25, without LangC
 - [x] 7. Retrieval and answer evaluation
 - [x] 8. React interface
 - [x] 9. Agentic retrieval: the model plans and repeats its own searches
-- [ ] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
+- [x] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
 - [ ] 11. Metrics, logs and traces with the Grafana stack
 - [ ] 12. End-to-end tests and GitHub Actions CI/CD
 - [ ] 13. Deployment to a VPS or EC2, backups, hardening
@@ -51,6 +51,40 @@ Open <http://localhost:5173>, create an account and upload a document. The devel
 backend is elsewhere, set `DOCQA_API_URL`.
 
 The interface uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.shadcn.com).
+
+## Production
+
+`compose.prod.yaml` is a separate stack with its own data. Traefik is the only part that is reachable from
+outside:
+
+| Address | Goes to |
+|---|---|
+| `http://...` | Redirect to HTTPS |
+| `/api/...` | The API |
+| Everything else | The built interface, served by nginx |
+
+```sh
+cp .env.production.example .env.production     # then fill in the password and the language model
+docker compose --env-file .env.production -f compose.prod.yaml up -d --build --wait
+```
+
+Open <https://localhost>. The certificate is self-signed there, so the browser shows a warning. On a server
+with a domain, set `DOCQA_DOMAIN` and `DOCQA_ACME_EMAIL`, and Traefik gets a real certificate from Let's
+Encrypt.
+
+Limits for each visitor:
+
+| What | Limit | Checked by |
+|---|---|---|
+| Login | 10 per minute | Traefik |
+| Registration | 20 per hour, at most 10 at once | Traefik |
+| Questions | 20 per minute, at most 10 at once | Traefik |
+| Other API requests | 20 per second, at most 60 at once | Traefik |
+| Uploaded file | 25 MB (`DOCQA_STORAGE_MAX_UPLOAD_BYTES`) | API |
+| Any other request | 64 KB | API |
+
+The database, Redis and the worker are in a network without internet access. The API documentation and the
+health checks are not public.
 
 ## How an upload is processed
 
@@ -164,6 +198,7 @@ uv run pytest -m integration   # real PostgreSQL in a throwaway container
 uv run python src/docqa/embeddings/download.py data/models/bge-small-en-v1.5
 uv run pytest -m model         # the real embedding model
 uv run pytest -m stack         # the running compose stack; questions also need the LLM
+uv run pytest -m production    # the production stack; set DOCQA_STACK_URL=https://localhost
 uv run pytest -m evaluation    # search quality, needs Docker and the embedding model
 uv run pytest -m live          # calls the real LLM
 uv run ruff check . && uv run ruff format --check . && uv run mypy

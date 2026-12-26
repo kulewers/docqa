@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, Response
 
 from docqa.api import auth, conversations, documents, health, search
 from docqa.api.errors import handle_llm_error
+from docqa.api.limits import BodySizeLimit
 from docqa.config import (
     AnsweringSettings,
     AuthSettings,
@@ -50,12 +51,12 @@ async def log_requests(
         )
 
 
-def build_app(container: Container) -> FastAPI:
+def build_app(container: Container, max_upload_bytes: int = 1024 * 1024) -> FastAPI:
     """Routes and middleware around ready-made dependencies. Tests call this with fakes."""
 
     app = FastAPI(title="DocQA")
     app.state.container = container
-    _configure(app)
+    _configure(app, max_upload_bytes)
     return app
 
 
@@ -79,11 +80,13 @@ def create_app() -> FastAPI:
             yield
 
     app = FastAPI(title="DocQA", lifespan=lifespan)
-    _configure(app)
+    _configure(app, storage.max_upload_bytes)
     return app
 
 
-def _configure(app: FastAPI) -> None:
+def _configure(app: FastAPI, max_upload_bytes: int) -> None:
+    app.add_middleware(BodySizeLimit, max_upload_bytes=max_upload_bytes)
+    # Added last, so it comes first and also logs what the limit refuses.
     app.middleware("http")(log_requests)
     app.add_exception_handler(LLMError, handle_llm_error)
     app.include_router(health.router)

@@ -49,7 +49,7 @@ async def test_one_empty_ranking_leaves_the_other_unchanged() -> None:
 async def test_looks_further_than_the_limit() -> None:
     vectors, keywords = ranking("abcz"), ranking("xyz")
     assert await merge(vectors, keywords, limit=1) == "z"
-    assert vectors.calls == keywords.calls == [(OWNER, "q", 30)]
+    assert vectors.calls == keywords.calls == [(OWNER, "q", 10)]
 
 
 async def test_the_score_is_the_sum_of_both_positions() -> None:

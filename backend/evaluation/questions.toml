@@ -1,0 +1,599 @@
+# Questions about the documents in documents.py, with everything needed to score an answer by code.
+#
+# split      "tune" may be used to choose prompts and settings. "check" shows whether a choice also
+#            works on questions it was not chosen with, so never choose anything by looking at it.
+# kind       words: shares words with the text. meaning: says it differently. code: depends on an exact
+#            code or number. followup: needs `history`. unanswerable: must be refused.
+# evidence   A passage that contains one of these quotes, in its text or heading, answers the question.
+# facts      The answer must contain every entry. "|" separates alternatives.
+
+[[question]]
+id = "words-01"
+split = "tune"
+kind = "words"
+document = "radon"
+question = "At what radon level does the EPA recommend fixing a home?"
+evidence = [
+    "Fix your home if your radon level is 4 picocuries",
+    "4 pCi/L or higher",
+    "Fix your home if your long-",
+]
+facts = ["4"]
+
+[[question]]
+id = "words-02"
+split = "check"
+kind = "words"
+document = "radon"
+question = "How high above the floor should the radon test kit be placed?"
+evidence = [
+    "at least 20 inches above the floor",
+]
+facts = ["20"]
+
+[[question]]
+id = "words-03"
+split = "tune"
+kind = "words"
+document = "energy"
+question = "How much can sealing air leaks save on heating and cooling bills?"
+evidence = [
+    "you can save 10%-20% on your heating",
+]
+facts = ["10", "20"]
+
+[[question]]
+id = "words-04"
+split = "check"
+kind = "words"
+document = "energy"
+question = "How long does a thorough home energy assessment take?"
+evidence = [
+    "require about four hours",
+]
+facts = ["four|4"]
+
+[[question]]
+id = "words-05"
+split = "tune"
+kind = "words"
+document = "wled"
+question = "How many LEDs are recommended at most?"
+evidence = [
+    "750 is the recommended maximum",
+]
+facts = ["750"]
+
+[[question]]
+id = "words-06"
+split = "check"
+kind = "words"
+document = "wled"
+question = "Which level shifter is recommended for LEDs that flicker?"
+evidence = [
+    "SN74AHCT125N",
+]
+facts = ["SN74AHCT125N"]
+
+[[question]]
+id = "words-07"
+split = "tune"
+kind = "words"
+document = "markdownlint"
+question = "How many characters may a line of Markdown have by default?"
+evidence = [
+    "`line_length`: Number of characters (`integer`, default `80`)",
+    "(default: 80 characters)",
+]
+facts = ["80"]
+
+[[question]]
+id = "words-08"
+split = "check"
+kind = "words"
+document = "energy"
+question = "How often are building energy codes updated?"
+evidence = [
+    "International Energy Codes Commission (IECC)",
+]
+facts = ["3|three"]
+
+[[question]]
+id = "meaning-01"
+split = "tune"
+kind = "meaning"
+document = "radon"
+question = "Can I just rely on the reading my neighbour got?"
+evidence = [
+    "Radon levels can vary greatly from home to home",
+]
+facts = ["vary|varies|differ|differs"]
+
+[[question]]
+id = "meaning-02"
+split = "check"
+kind = "meaning"
+document = "radon"
+question = "Which rooms are a bad place for the detector?"
+evidence = [
+    "but not your kitchen or bathroom",
+]
+facts = ["kitchen", "bathroom"]
+
+[[question]]
+id = "meaning-03"
+split = "tune"
+kind = "meaning"
+document = "radon"
+question = "How often should I check again once my house has been repaired?"
+evidence = [
+    "retest your home every two years",
+]
+facts = ["two years|2 years"]
+
+[[question]]
+id = "meaning-04"
+split = "check"
+kind = "meaning"
+document = "radon"
+question = "Is radon in tap water a concern if it comes from a lake or river?"
+evidence = [
+    "not usually a problem when its source is surface water",
+]
+facts = ["not|unlikely|rarely"]
+
+[[question]]
+id = "meaning-05"
+split = "tune"
+kind = "meaning"
+document = "energy"
+question = "My fireplace is draughty when I'm not burning anything. What can I put in it?"
+evidence = [
+    "inflatable chimney balloon",
+]
+facts = ["balloon"]
+
+[[question]]
+id = "meaning-06"
+split = "check"
+kind = "meaning"
+document = "energy"
+question = "How can I find out where cold air gets into my house without special equipment?"
+evidence = [
+    "hold a lit incense stick",
+]
+facts = ["incense|smoke"]
+
+[[question]]
+id = "meaning-07"
+split = "tune"
+kind = "meaning"
+document = "energy"
+question = "At what age should I think about getting a new boiler?"
+evidence = [
+    "furnace or boiler is more than 15 years old",
+]
+facts = ["15"]
+
+[[question]]
+id = "meaning-08"
+split = "check"
+kind = "meaning"
+document = "energy"
+question = "Are WiFi thermostats more expensive than ones that just follow a schedule?"
+evidence = [
+    "cheaper than smart thermostats",
+]
+facts = ["cheaper|more expensive|yes"]
+
+[[question]]
+id = "meaning-09"
+split = "tune"
+kind = "meaning"
+document = "wled"
+question = "The colours are swapped: I pick one and get another. How do I fix it?"
+evidence = [
+    "You can change the order in LED settings",
+]
+facts = ["order"]
+
+[[question]]
+id = "meaning-10"
+split = "check"
+kind = "meaning"
+document = "wled"
+question = "Everything I arranged disappears when the power comes back. How do I keep it?"
+evidence = [
+    "to the preset slot number",
+]
+facts = ["preset"]
+
+[[question]]
+id = "meaning-11"
+split = "tune"
+kind = "meaning"
+document = "wled"
+question = "Am I allowed to make money with lamps that run this firmware?"
+evidence = [
+    "explicitly allows commercial use",
+    "No permission is needed from the WLED authors",
+]
+facts = ["yes|allows|allowed|can|may"]
+
+[[question]]
+id = "meaning-12"
+split = "check"
+kind = "meaning"
+document = "markdownlint"
+question = "Why is it bad to leave out the description of a picture?"
+evidence = [
+    "Alternate text is important for accessibility",
+]
+facts = ["accessibility|accessible|screen readers"]
+
+[[question]]
+id = "meaning-13"
+split = "tune"
+kind = "meaning"
+document = "markdownlint"
+question = "Which rule complains when I paste a web address without brackets around it?"
+evidence = [
+    "MD034",
+]
+facts = ["MD034"]
+
+[[question]]
+id = "meaning-14"
+split = "check"
+kind = "meaning"
+document = "markdownlint"
+question = "Which rule stops me from writing links that only say 'click here'?"
+evidence = [
+    "MD059",
+]
+facts = ["MD059"]
+
+[[question]]
+id = "code-01"
+split = "tune"
+kind = "code"
+document = "radon"
+question = "What is the phone number 1-800-644-6999 for?"
+evidence = [
+    "1-800-644-6999",
+]
+facts = ["Fix-It|fixing|fix|reducing"]
+
+[[question]]
+id = "code-02"
+split = "check"
+kind = "code"
+document = "radon"
+question = "What does the EPA say about smokers at 8 pCi/L?"
+evidence = [
+    "About 120 people could get lung cancer",
+]
+facts = ["120"]
+
+[[question]]
+id = "code-03"
+split = "tune"
+kind = "code"
+document = "energy"
+question = "What does AFUE stand for?"
+evidence = [
+    "annual fuel utilization efficiency",
+]
+facts = ["annual fuel utilization efficiency"]
+
+[[question]]
+id = "code-04"
+split = "check"
+kind = "code"
+document = "energy"
+question = "Which R-value is recommended for an uninsulated attic in climate zone 6?"
+evidence = [
+    "R60 R49 R30 R20 + R5 CI or R13 + R10 CI or R0 + R20 CI",
+]
+facts = ["R60|R-60"]
+
+[[question]]
+id = "code-05"
+split = "tune"
+kind = "code"
+document = "wled"
+question = "What colour order does the WS2812B use?"
+evidence = [
+    "WS2812B and most related chips use GRB",
+]
+facts = ["GRB"]
+
+[[question]]
+id = "code-06"
+split = "check"
+kind = "code"
+document = "wled"
+question = "What voltage does the WS2815 use?"
+evidence = [
+    "WS2815 (like WS2813 but 12V)",
+]
+facts = ["12|12V"]
+
+[[question]]
+id = "code-07"
+split = "tune"
+kind = "code"
+document = "wled"
+question = "What does the name of WLED version 0.14 mean?"
+evidence = [
+    "0.14 | Hoshi",
+]
+facts = ["star"]
+
+[[question]]
+id = "code-08"
+split = "check"
+kind = "code"
+document = "wled"
+question = "Which constant limits the number of E1.31 universes?"
+evidence = [
+    "E131_MAX_UNIVERSE_COUNT",
+]
+facts = ["E131_MAX_UNIVERSE_COUNT"]
+
+[[question]]
+id = "code-09"
+split = "tune"
+kind = "code"
+document = "markdownlint"
+question = "What does MD013 check?"
+evidence = [
+    "MD013",
+]
+facts = ["line length|length|longer|long"]
+
+[[question]]
+id = "code-10"
+split = "check"
+kind = "code"
+document = "markdownlint"
+question = "Which parameter of MD007 sets the number of spaces?"
+evidence = [
+    "`indent`: Spaces for indent",
+]
+facts = ["indent"]
+
+[[question]]
+id = "code-11"
+split = "tune"
+kind = "code"
+document = "markdownlint"
+question = "What is the default maximum of MD012?"
+evidence = [
+    "`maximum`: Consecutive blank lines",
+]
+facts = ["1|one"]
+
+[[question]]
+id = "code-12"
+split = "check"
+kind = "code"
+document = "markdownlint"
+question = "What is the difference between MD018 and MD019?"
+evidence = [
+    "MD018",
+    "MD019",
+]
+facts = ["no space|no spaces|missing|without|lacks", "multiple|more than one|extra|several"]
+
+[[question]]
+id = "followup-01"
+split = "tune"
+kind = "followup"
+document = "radon"
+history = { question = "How long does a short-term radon test stay in the home?", answer = "Between two and 90 days." }
+question = "And a long-term one?"
+evidence = [
+    "remain in your home for more than 90 days",
+]
+facts = ["90"]
+
+[[question]]
+id = "followup-02"
+split = "check"
+kind = "followup"
+document = "energy"
+history = { question = "How old should a furnace be before I replace it?", answer = "More than 15 years old." }
+question = "And what about a heat pump?"
+evidence = [
+    "heat pump or air conditioner is more than 10 years old",
+]
+facts = ["10"]
+
+[[question]]
+id = "followup-03"
+split = "tune"
+kind = "followup"
+document = "wled"
+history = { question = "What LED count is set in WLED by default?", answer = "30 LEDs." }
+question = "How do I increase it?"
+evidence = [
+    "increase the LED count",
+]
+facts = ["settings|preferences"]
+
+[[question]]
+id = "followup-04"
+split = "check"
+kind = "followup"
+document = "wled"
+history = { question = "Which colour order do WS2812B LEDs use?", answer = "GRB." }
+question = "And the WS2811?"
+evidence = [
+    "WS2811 uses RGB in most cases",
+]
+facts = ["RGB"]
+
+[[question]]
+id = "followup-05"
+split = "tune"
+kind = "followup"
+document = "markdownlint"
+history = { question = "What is MD030 about?", answer = "Spaces after list markers." }
+question = "Can tools fix it automatically?"
+evidence = [
+    "MD030",
+]
+facts = ["yes|fixed|fixable|can"]
+
+[[question]]
+id = "followup-06"
+split = "check"
+kind = "followup"
+document = "markdownlint"
+history = { question = "Which rule is about hard tabs?", answer = "MD010." }
+question = "How many spaces does it use for each tab?"
+evidence = [
+    "`spaces_per_tab`",
+]
+facts = ["1|one"]
+
+[[question]]
+id = "unanswerable-01"
+split = "tune"
+kind = "unanswerable"
+document = "radon"
+question = "How much does a radon test kit cost in dollars?"
+
+[[question]]
+id = "unanswerable-02"
+split = "check"
+kind = "unanswerable"
+document = "radon"
+question = "What is the EPA action level for radon in becquerels per cubic metre?"
+
+[[question]]
+id = "unanswerable-03"
+split = "tune"
+kind = "unanswerable"
+document = "radon"
+question = "Which radon limit does the World Health Organization recommend?"
+
+[[question]]
+id = "unanswerable-04"
+split = "check"
+kind = "unanswerable"
+document = "radon"
+question = "How many people die from carbon monoxide poisoning each year?"
+
+[[question]]
+id = "unanswerable-05"
+split = "tune"
+kind = "unanswerable"
+document = "radon"
+question = "How many watts does the fan of a radon reduction system use?"
+
+[[question]]
+id = "unanswerable-06"
+split = "check"
+kind = "unanswerable"
+document = "energy"
+question = "How much does a smart thermostat cost?"
+
+[[question]]
+id = "unanswerable-07"
+split = "tune"
+kind = "unanswerable"
+document = "energy"
+question = "Which R-value is recommended for a garage door?"
+
+[[question]]
+id = "unanswerable-08"
+split = "check"
+kind = "unanswerable"
+document = "energy"
+question = "How many solar panels does an average house need?"
+
+[[question]]
+id = "unanswerable-09"
+split = "tune"
+kind = "unanswerable"
+document = "energy"
+question = "Which company makes the best insulation?"
+
+[[question]]
+id = "unanswerable-10"
+split = "check"
+kind = "unanswerable"
+document = "energy"
+question = "How many decibels may a heat pump make?"
+
+[[question]]
+id = "unanswerable-11"
+split = "tune"
+kind = "unanswerable"
+document = "wled"
+question = "What colour order does the WS2816 use?"
+
+[[question]]
+id = "unanswerable-12"
+split = "check"
+kind = "unanswerable"
+document = "wled"
+question = "What voltage does the APA102 need?"
+
+[[question]]
+id = "unanswerable-13"
+split = "tune"
+kind = "unanswerable"
+document = "wled"
+question = "What does the name of WLED version 0.9 mean?"
+
+[[question]]
+id = "unanswerable-14"
+split = "check"
+kind = "unanswerable"
+document = "wled"
+question = "How do I pair WLED with a Zigbee remote?"
+
+[[question]]
+id = "unanswerable-15"
+split = "tune"
+kind = "unanswerable"
+document = "wled"
+question = "How many LEDs can an ESP32-S3 drive?"
+
+[[question]]
+id = "unanswerable-16"
+split = "check"
+kind = "unanswerable"
+document = "markdownlint"
+question = "What does MD002 check?"
+
+[[question]]
+id = "unanswerable-17"
+split = "tune"
+kind = "unanswerable"
+document = "markdownlint"
+question = "What does MD057 check?"
+
+[[question]]
+id = "unanswerable-18"
+split = "check"
+kind = "unanswerable"
+document = "markdownlint"
+question = "What does MD061 check?"
+
+[[question]]
+id = "unanswerable-19"
+split = "tune"
+kind = "unanswerable"
+document = "markdownlint"
+question = "Which version of markdownlint introduced MD060?"
+
+[[question]]
+id = "unanswerable-20"
+split = "check"
+kind = "unanswerable"
+document = "markdownlint"
+question = "How much memory does markdownlint need?"

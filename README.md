@@ -13,7 +13,7 @@ Retrieval is written by hand on PostgreSQL with pgvector and BM25, without LangC
 - [x] 4. Embeddings and vector search
 - [x] 5. Cited answers with streaming
 - [x] 6. Hybrid search (keywords + vectors) and "I don't know"
-- [ ] 7. Retrieval and answer evaluation
+- [x] 7. Retrieval and answer evaluation
 - [ ] 8. React interface
 - [ ] 9. Agentic retrieval: the model plans and repeats its own searches
 - [ ] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
@@ -78,7 +78,7 @@ it. The answer arrives as server-sent events:
 
 1. A follow-up such as "And how heavy is it?" is first rewritten into a question that stands alone.
 2. Search finds the passages, and the model must name its evidence before it writes the answer.
-3. Every citation needs an exact quote, and code checks that the quote is in that passage. If no citation
+3. Every citation needs an exact quote, and code checks that a supplied passage contains it. If no citation
    is left, the model's text is never shown, and the user reads that the documents have no answer.
 
 Deleting a document also removes its quotes from conversations. The answers, the file name and the page
@@ -86,6 +86,32 @@ stay.
 
 If the LLM fails before the first event, the response is a normal HTTP error (502, 503 or 504). Search
 works without the LLM.
+
+## Quality
+
+`backend/evaluation` asks 60 questions about four public documents: 40 with an answer and 20 without one.
+Code does the scoring, without a second model. An answer is correct only if it cites a passage with the
+evidence and contains the expected facts. A question without an answer must be refused.
+
+Is a passage with the answer among the best 6? (34 questions, without follow-ups)
+
+| Search | Same words | Other words | Codes and numbers | All |
+|---|---|---|---|---|
+| Vectors | 7/8 | 12/14 | 10/12 | 29/34 |
+| Keywords | 8/8 | 8/14 | 12/12 | 28/34 |
+| Hybrid | 8/8 | 13/14 | 12/12 | 33/34 |
+
+Answers with a local 35B model, each question asked three times: 173 of 180 correct, and all 60 replies
+to questions without an answer were refusals. With so few questions, the true rate can differ by several
+percentage points.
+
+```sh
+uv run python -m evaluation search                 # needs Docker and the embedding model
+uv run python -m evaluation answers --repeat 3     # also needs the LLM
+```
+
+Half of the questions (`--split tune`) are for choosing settings. The other half (`--split check`) shows
+whether a choice also works on questions it was not chosen with.
 
 ## Where the model runs
 
@@ -107,6 +133,7 @@ uv run pytest -m integration   # real PostgreSQL in a throwaway container
 uv run python src/docqa/embeddings/download.py data/models/bge-small-en-v1.5
 uv run pytest -m model         # the real embedding model
 uv run pytest -m stack         # the running compose stack; questions also need the LLM
+uv run pytest -m evaluation    # search quality, needs Docker and the embedding model
 uv run pytest -m live          # calls the real LLM
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```

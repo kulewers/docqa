@@ -31,6 +31,8 @@ class BaseLLMSettings(BaseModel):
     max_tokens: PositiveInt = 4096
     # Not every server accepts this field; None leaves it out of the request.
     reasoning_effort: str | None = None
+    # Lower values make answers vary less. None leaves the choice to the server.
+    temperature: float | None = Field(default=None, ge=0, le=2)
 
 
 class SelfHostedLLMSettings(BaseLLMSettings):

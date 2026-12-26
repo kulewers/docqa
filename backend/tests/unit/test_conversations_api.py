@@ -1,5 +1,6 @@
 import json
 import uuid
+from dataclasses import replace
 from typing import Any
 
 import httpx2
@@ -137,14 +138,9 @@ def test_a_follow_up_is_rewritten_before_the_search() -> None:
     [
         pytest.param(evidence(1, answerable=False), id="cites-although-not-answerable"),
         pytest.param(evidence(), id="answers-without-citing"),
-        pytest.param(evidence(0, 3, -1), id="cites-only-passages-that-do-not-exist"),
         pytest.param(
             Evidence(answerable=True, citations=[Quote(passage=1, quote="It weighs 20 kg.")]),
             id="invents-a-quote",
-        ),
-        pytest.param(
-            Evidence(answerable=True, citations=[Quote(passage=2, quote=HITS[0].content)]),
-            id="quotes-another-passage",
         ),
     ],
 )
@@ -164,17 +160,29 @@ def test_without_valid_evidence_the_models_text_is_never_shown(head: Evidence) -
     assert (fakes.llm.parts_read, fakes.llm.stream_closed) == (1, True)
 
 
-def test_invalid_and_repeated_citations_are_dropped() -> None:
+def test_citations_are_cleaned() -> None:
     fakes = Fakes()
     fakes.retriever.hits = HITS
-    fakes.llm.streams = [[evidence(2, 7, 2, 1), "Blue, 14 kg."]]
+    invented = Quote(passage=1, quote="It is red.")
+    wrong_number = Quote(passage=7, quote="weighs 14 kg")
+    head = Evidence(answerable=True, citations=[*evidence(2, 2).citations, invented, wrong_number])
+    fakes.llm.streams = [[head, "Blue, 14 kg."]]
     client = log_in(fakes)
     events = read_events(ask(client, start(client)))
     citations = events[0][1]["citations"]
     assert [(c["page_number"], c["quotes"]) for c in citations] == [
         (4, ["The pump is blue."]),
-        (3, ["The pump weighs 14 kg."]),
+        (3, ["weighs 14 kg"]),  # Attached to the passage that contains it.
     ]
+
+
+def test_a_heading_can_be_quoted() -> None:
+    fakes = Fakes()
+    fakes.retriever.hits = [replace(HITS[0], heading="MD034 - Bare URL used")]
+    head = Evidence(answerable=True, citations=[Quote(passage=1, quote="Bare URL used")])
+    fakes.llm.streams = [[head, "MD034."]]
+    client = log_in(fakes)
+    assert read_events(ask(client, start(client)))[0][1]["answerable"] is True
 
 
 def test_without_documents_the_model_is_not_asked() -> None:

@@ -18,13 +18,18 @@ PASSAGE = (
         "Regular maintenance is needed",
         "Regular main-\ntenance",
         "  14\tkg ",
+        'X200" weighs\\n14 kg',
+        "| 14 kg |",
+        "'without packaging.'",
     ],
 )
 def test_layout_and_typography_do_not_matter(quote: str) -> None:
     assert contains_quote(PASSAGE, quote)
 
 
-@pytest.mark.parametrize("quote", ["weighs 15 kg", "weighs 1.4 kg", "X200 is 14 kg", "a", "", " "])
+@pytest.mark.parametrize(
+    "quote", ["weighs 15 kg", "|||", "|a|", "weighs 1.4 kg", "X200 is 14 kg", "a", "", " "]
+)
 def test_other_words_and_numbers_are_refused(quote: str) -> None:
     assert not contains_quote(PASSAGE, quote)
 

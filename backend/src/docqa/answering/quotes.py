@@ -13,6 +13,8 @@ _PUNCTUATION = str.maketrans(
 )
 _WORD_BREAK = re.compile(r"-[^\S\n]*\n\s*")
 _SPACE = re.compile(r"\s+")
+# Models add these around a quote, for example to complete the row of a table.
+_EDGES = " \t\r\n|*_`\"'."
 
 # Shorter ones, such as "a", would be found in any passage.
 MIN_CHARS = 3
@@ -20,6 +22,9 @@ MIN_CHARS = 3
 
 def contains_quote(passage: str, quote: str) -> bool:
     """Ignores layout, capitals and typographic characters. Every word and number must match."""
+    # Passages are sent as JSON, where a line break is written as \\n. Some models copy just that.
+    passage, quote = (text.replace("\\n", "\n") for text in (passage, quote))
+    quote = quote.translate(_PUNCTUATION).strip(_EDGES)
     if len(_plain(quote)) < MIN_CHARS:
         return False
     # PDF text breaks words at the end of a line, and a model may or may not repair them.

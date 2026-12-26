@@ -128,6 +128,8 @@ class OpenAICompatibleClient(LLMClient):
         }
         if self._settings.reasoning_effort is not None:
             payload["reasoning_effort"] = self._settings.reasoning_effort
+        if self._settings.temperature is not None:
+            payload["temperature"] = self._settings.temperature
         return payload
 
     @staticmethod

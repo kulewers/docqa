@@ -58,7 +58,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "S", "RUF"]
 [tool.mypy]
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "tests", "migrations"]
+files = ["src", "tests", "migrations", "evaluation"]
 
 [[tool.mypy.overrides]]
 module = ["onnxruntime.*"]  # Has no type information.
@@ -69,10 +69,11 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-m 'not live and not integration and not stack and not model' --strict-markers --import-mode=importlib"
+addopts = "-m 'not live and not integration and not stack and not model and not evaluation' --strict-markers --import-mode=importlib"
 markers = [
     "integration: needs Docker; run with `uv run pytest -m integration`",
     "model: needs the downloaded embedding model; run with `uv run pytest -m model`",
     "stack: needs the running compose stack; run with `uv run pytest -m stack`",
+    "evaluation: measures search quality, needs Docker and the model; run with `uv run pytest -m evaluation`",
     "live: calls the real LLM server; run with `uv run pytest -m live`",
 ]

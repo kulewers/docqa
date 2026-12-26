@@ -39,9 +39,15 @@ def fake_http(handler: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=URL, transport=httpx.MockTransport(handler))
 
 
-def self_hosted(handler: Handler, reasoning_effort: str | None = None) -> SelfHostedLLM:
+def self_hosted(
+    handler: Handler, reasoning_effort: str | None = None, temperature: float | None = None
+) -> SelfHostedLLM:
     settings = SelfHostedLLMSettings(
-        provider="self_hosted", base_url=URL, model="test-model", reasoning_effort=reasoning_effort
+        provider="self_hosted",
+        base_url=URL,
+        model="test-model",
+        reasoning_effort=reasoning_effort,
+        temperature=temperature,
     )
     return SelfHostedLLM(fake_http(handler), settings)
 
@@ -62,14 +68,16 @@ async def test_sends_the_schema_and_parses_the_reply() -> None:
     assert body["model"] == "test-model"
     assert body["response_format"]["json_schema"]["schema"] == Reply.model_json_schema()
     assert "reasoning_effort" not in body
+    assert "temperature" not in body
 
 
-async def test_sends_reasoning_effort_when_set() -> None:
+async def test_sends_optional_settings_when_set() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert json.loads(request.content)["reasoning_effort"] == "low"
+        body = json.loads(request.content)
+        assert (body["reasoning_effort"], body["temperature"]) == ("low", 0.0)
         return completion()
 
-    await self_hosted(handler, reasoning_effort="low").generate(QUESTION, Reply)
+    await self_hosted(handler, reasoning_effort="low", temperature=0).generate(QUESTION, Reply)
 
 
 @pytest.mark.parametrize(

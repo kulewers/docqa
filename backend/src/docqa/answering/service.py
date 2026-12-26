@@ -151,17 +151,22 @@ class AnswerService:
 
     @staticmethod
     def _check(evidence: Evidence, passages: Sequence[SearchHit]) -> list[Citation]:
-        """Keep the quotes that really are in the passage they name. None left means no answer."""
+        """Keep the quotes that really are in a supplied passage. None left means no answer."""
         if not evidence.answerable:
             return []
+        # The heading is part of what the model was given.
+        texts = [f"{p.heading}\n{p.content}" if p.heading else p.content for p in passages]
         quotes: dict[int, list[str]] = {}
         dropped = 0
         for citation in evidence.citations:
-            number, quote = citation.passage, _storable(citation.quote)
-            if 1 <= number <= len(passages) and contains_quote(passages[number - 1].content, quote):
-                quotes.setdefault(number, []).append(quote)
-            else:
+            quote = _storable(citation.quote)
+            # The named passage comes first. The words are the proof: a wrong number is corrected.
+            order = sorted(range(len(texts)), key=lambda index: index != citation.passage - 1)
+            found = next((index for index in order if contains_quote(texts[index], quote)), None)
+            if found is None:
                 dropped += 1
+            else:
+                quotes.setdefault(found, []).append(quote)
         if dropped or not quotes:
             log.warning("bad_citations", dropped=dropped, kept=len(quotes))
         return [
@@ -171,9 +176,9 @@ class AnswerService:
                 page_number=passage.page_number,
                 heading=passage.heading,
                 content=passage.content,
-                quotes=list(dict.fromkeys(found)),
+                quotes=list(dict.fromkeys(cited)),
             )
-            for passage, found in ((passages[number - 1], q) for number, q in quotes.items())
+            for passage, cited in ((passages[index], q) for index, q in quotes.items())
         ]
 
 

@@ -38,6 +38,7 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - `embeddings/`, `retrieval/`, `ingestion/`, `auth/`, `db/`: each has its abstract class next to its
   implementation. `retrieval/search.py` holds the SQL.
 - `worker.py`: the Celery task. `reindex.py`: queues documents with outdated vectors.
+- `backend/evaluation/`: measures search and answers with `questions.toml`. Not part of the image.
 - `backend/tests/fakes.py`: in-memory versions of every dependency.
 
 ## Commands
@@ -51,6 +52,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run pytest                  # unit tests
 uv run pytest -m integration   # throwaway PostgreSQL container, needs Docker
 uv run pytest -m model         # needs the downloaded embedding model, see README
+uv run pytest -m evaluation    # search quality, needs Docker and the embedding model
 uv run pytest -m live          # needs the LLM server
 uv run pytest -m stack         # needs the running compose stack and the LLM server
 ```
@@ -66,6 +68,8 @@ A change is done when all of them pass.
 - Uploaded text is untrusted. In prompts, keep it apart from the instructions.
 - Close an LLM stream that is not read to the end (`contextlib.aclosing`), or the model keeps writing and
   `tunnel` loses a slot.
+- After a change to chunking, search or prompts, run `uv run python -m evaluation` for `search` and
+  `answers`. Choose settings with `--split tune` only, and use `--split check` once at the end.
 - Never commit `.env`. When a setting is added, update `.env.example`, and `compose.yaml` if the value
   differs inside Docker.
 - Check the installed version of a library instead of guessing its API, and do not silence mypy to get
@@ -84,6 +88,9 @@ A change is done when all of them pass.
 - BM25 counts how rare a word is over the chunks of all users, so they slightly influence each other's
   ranking. The BM25 score itself is never sent to a client.
 - Keyword search is English only, like the embedding model.
-- Rarely, the local test model answers in another language than the question. No temperature is sent.
+- Rarely, the local test model answers in another language than the question. A low temperature was
+  measured and did not improve the answers.
+- The evaluation set is small, in English, and scored with fixed facts. Each question has only four
+  documents to search in.
 - A valid quote proves that the words are in the document, not that they support the answer.
 - `worker.py` is covered only by the stack tests.

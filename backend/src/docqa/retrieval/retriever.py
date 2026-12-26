@@ -47,14 +47,15 @@ class HybridRetriever(Retriever):
 
     # From the paper that introduced the method. Larger values make the top positions less special.
     _DAMPING = 60
-    # A passage that is mediocre in both rankings can still win, so look further than the limit.
-    _MIN_CANDIDATES = 30
+    # How much of each ranking takes part. With more, passages that are mediocre in both rankings
+    # push out one that is the best in a single ranking. Measured with `python -m evaluation`.
+    _CANDIDATES = 10
 
     def __init__(self, *retrievers: Retriever) -> None:
         self._retrievers = retrievers
 
     async def retrieve(self, owner_id: uuid.UUID, query: str, limit: int) -> Sequence[SearchHit]:
-        candidates = max(limit, self._MIN_CANDIDATES)
+        candidates = max(limit, self._CANDIDATES)
         rankings = await asyncio.gather(
             *(retriever.retrieve(owner_id, query, candidates) for retriever in self._retrievers)
         )

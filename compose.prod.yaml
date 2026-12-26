@@ -44,6 +44,9 @@ services:
       - --certificatesresolvers.letsencrypt.acme.storage=/certificates/acme.json
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
       - --ping=true
+      # One line for each request, also those for nginx. Request headers are left out by default.
+      - --accesslog=true
+      - --accesslog.format=json
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
     environment:

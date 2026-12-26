@@ -6,8 +6,11 @@ from abc import ABC, abstractmethod
 
 from celery import Celery
 from kombu.exceptions import OperationalError
+from opentelemetry import propagate
+from opentelemetry.trace import SpanKind
 
 from docqa.config import QueueSettings
+from docqa.telemetry import span
 
 PROCESS_DOCUMENT = "docqa.process_document"
 
@@ -53,7 +56,16 @@ class CeleryJobQueue(JobQueue):
         self._app = app
 
     async def process_document(self, document_id: uuid.UUID) -> None:
+        # Travels with the job, so that the worker continues the trace of the upload.
+        headers: dict[str, str] = {}
         try:
-            await asyncio.to_thread(self._app.send_task, PROCESS_DOCUMENT, args=[str(document_id)])
+            with span("queue job", kind=SpanKind.PRODUCER):
+                propagate.inject(headers)
+                await asyncio.to_thread(
+                    self._app.send_task,
+                    PROCESS_DOCUMENT,
+                    args=[str(document_id)],
+                    headers=headers,
+                )
         except OperationalError as exc:
             raise QueueUnavailableError from exc

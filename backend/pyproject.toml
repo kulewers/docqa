@@ -13,6 +13,8 @@ dependencies = [
     "httpx",
     "numpy>=2.5.5",
     "onnxruntime>=1.32.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.2",
+    "opentelemetry-sdk>=1.46.2",
     "pgvector>=0.5.1",
     "pydantic",
     "pydantic-settings",
@@ -69,12 +71,13 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-m 'not live and not integration and not stack and not model and not evaluation and not production' --strict-markers --import-mode=importlib"
+addopts = "-m 'not live and not integration and not stack and not model and not evaluation and not production and not monitoring' --strict-markers --import-mode=importlib"
 markers = [
     "integration: needs Docker; run with `uv run pytest -m integration`",
     "model: needs the downloaded embedding model; run with `uv run pytest -m model`",
     "stack: needs the running compose stack; run with `uv run pytest -m stack`",
     "production: checks compose.prod.yaml from outside; set DOCQA_STACK_URL=https://localhost",
+    "monitoring: needs the running stack with compose.monitoring.yaml, and the LLM server",
     "evaluation: measures search quality, needs Docker and the model; run with `uv run pytest -m evaluation`",
     "live: calls the real LLM server; run with `uv run pytest -m live`",
 ]

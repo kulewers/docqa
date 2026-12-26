@@ -83,6 +83,19 @@ class LoggingSettings(BaseSettings):
     as_json: bool = True
 
 
+class TelemetrySettings(BaseSettings):
+    """Where metrics, logs and traces go. Without an address, that kind is not sent."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="DOCQA_TELEMETRY_", env_file=".env", extra="ignore"
+    )
+
+    traces_url: str | None = Field(default=None, pattern=r"^https?://")
+    metrics_url: str | None = Field(default=None, pattern=r"^https?://")
+    logs_url: str | None = Field(default=None, pattern=r"^https?://")
+    metrics_interval_seconds: PositiveFloat = 15
+
+
 class QueueSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="DOCQA_QUEUE_", env_file=".env", extra="ignore")
 

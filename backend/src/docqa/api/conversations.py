@@ -144,7 +144,7 @@ async def _unless_disconnected[T](request: Request, work: Awaitable[T]) -> T:
 
 
 async def _disconnected(request: Request) -> None:
-    # `request.is_disconnected()` does not work here: behind a middleware it always returns False.
+    # `request.is_disconnected()` would have to be asked again and again. This simply waits.
     while (await request.receive())["type"] != "http.disconnect":
         pass
 

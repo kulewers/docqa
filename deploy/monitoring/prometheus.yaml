@@ -1,0 +1,8 @@
+# There is nothing to scrape: the API, the worker and Traefik send their metrics (OTLP).
+storage:
+  tsdb:
+    # Several processes send at their own pace, so samples can arrive a little late.
+    out_of_order_time_window: 10m
+    retention:
+      time: 14d
+      size: 2GB

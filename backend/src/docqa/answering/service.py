@@ -2,9 +2,10 @@
 
 import time
 import uuid
-from collections.abc import AsyncGenerator, Sequence
-from contextlib import aclosing
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Iterator, Sequence
+from contextlib import aclosing, contextmanager
+from dataclasses import dataclass, field
+from typing import Literal
 
 import structlog
 from pydantic import BaseModel
@@ -22,6 +23,7 @@ from docqa.db.models import Turn
 from docqa.db.repositories import ConversationRepository
 from docqa.llm.base import LLMClient, LLMResponseError
 from docqa.retrieval.search import SearchHit
+from docqa.telemetry import dropped_citations, question_duration, question_wait
 
 log = structlog.get_logger()
 
@@ -83,6 +85,27 @@ class AnswerFinished:
 type AnswerEvent = AnswerSearching | AnswerStarted | AnswerText | AnswerFinished
 
 
+@dataclass
+class _Question:
+    """Measures one question. The outcome stays "abandoned" if the reader leaves early."""
+
+    start: float = field(default_factory=time.perf_counter)
+    outcome: Literal["answered", "not_found", "failed", "abandoned"] = "abandoned"
+
+    def elapsed(self) -> float:
+        return time.perf_counter() - self.start
+
+    @contextmanager
+    def measured(self) -> Iterator[None]:
+        try:
+            yield
+        except Exception:
+            self.outcome = "failed"
+            raise
+        finally:
+            question_duration.record(self.elapsed(), {"outcome": self.outcome})
+
+
 class AnswerService:
     def __init__(
         self,
@@ -100,9 +123,23 @@ class AnswerService:
         self, owner_id: uuid.UUID, conversation_id: uuid.UUID, question: str
     ) -> AsyncGenerator[AnswerEvent]:
         """Raises ConversationNotFoundError or an LLMError. Nothing is stored in that case."""
-        start = time.perf_counter()
         if await self._conversations.get(conversation_id, owner_id) is None:
             raise ConversationNotFoundError
+        measurement = _Question()
+        with measurement.measured():
+            async with aclosing(
+                self._answer(owner_id, conversation_id, question, measurement)
+            ) as events:
+                async for event in events:
+                    yield event
+
+    async def _answer(
+        self,
+        owner_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        question: str,
+        measurement: _Question,
+    ) -> AsyncGenerator[AnswerEvent]:
         history = await self._conversations.list_turns(
             conversation_id, owner_id, last=self._settings.history_turns
         )
@@ -127,6 +164,7 @@ class AnswerService:
                         citations = self._check(part, passages)
                         if not citations:
                             break  # Closes the stream, so the model stops writing.
+                        question_wait.record(measurement.elapsed())
                         yield AnswerStarted(standalone, True, citations)
                     else:
                         text = _storable(part)
@@ -137,6 +175,7 @@ class AnswerService:
         if not citations:
             # Our own words: whatever the model wrote here is not based on the documents.
             answer = NOT_FOUND
+            question_wait.record(measurement.elapsed())
             yield AnswerStarted(standalone, False, [])
             yield AnswerText(answer)
 
@@ -151,13 +190,14 @@ class AnswerService:
         )
         if not await self._conversations.add_turn(turn, owner_id):
             raise ConversationNotFoundError  # Deleted while the answer was being written.
+        measurement.outcome = "answered" if citations else "not_found"
         log.info(
             "question_answered",
             answerable=turn.answerable,
             searches=searches,
             passages=len(passages),
             citations=len(citations),
-            duration_ms=round((time.perf_counter() - start) * 1000, 1),
+            duration_ms=round(measurement.elapsed() * 1000, 1),
         )
         yield AnswerFinished(turn)
 
@@ -186,6 +226,7 @@ class AnswerService:
                 dropped += 1
             else:
                 quotes.setdefault(found, []).append(quote)
+        dropped_citations.add(dropped)
         if dropped or not quotes:
             log.warning("bad_citations", dropped=dropped, kept=len(quotes))
         return [

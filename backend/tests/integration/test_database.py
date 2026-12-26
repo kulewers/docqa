@@ -4,9 +4,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from alembic import command
 from alembic.config import Config
+from opentelemetry.trace import StatusCode
 from pydantic import SecretStr
 from sqlalchemy import func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from docqa.config import DatabaseSettings
 from docqa.db.database import Database
@@ -18,6 +19,8 @@ from docqa.db.repositories import (
 )
 from docqa.embeddings.base import DIMENSIONS
 from docqa.ingestion.passages import Passage
+from docqa.telemetry import span
+from tests.recorder import Recorder
 
 pytestmark = pytest.mark.integration
 
@@ -166,3 +169,25 @@ async def test_availability(database: Database) -> None:
     )
     assert await nowhere.is_available() is False
     await nowhere.aclose()
+
+
+async def test_queries_are_traced_without_their_values(
+    database: Database, recorder: Recorder
+) -> None:
+    async with database.transaction() as session:
+        await session.execute(text("SELECT 1"))  # Outside a trace, so it is not recorded.
+    with span("request"):
+        async with database.transaction() as session:
+            await session.execute(text("SELECT CAST(:word AS text)"), {"word": "secret"})
+        with pytest.raises(DBAPIError) as failure:
+            async with database.transaction() as session:
+                await session.execute(text("INSERT INTO nothing VALUES (:a)"), {"a": "secret"})
+    assert "secret" not in str(failure.value)
+
+    spans = recorder.spans()
+    assert set(spans) == {"request", "db SELECT", "db INSERT"}
+    query, failed, request = spans["db SELECT"], spans["db INSERT"], spans["request"]
+    assert "secret" not in query.to_json() + failed.to_json()
+    assert query.parent is not None and request.context is not None
+    assert query.parent.span_id == request.context.span_id
+    assert failed.status.status_code is StatusCode.ERROR

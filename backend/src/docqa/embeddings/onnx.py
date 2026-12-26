@@ -14,6 +14,7 @@ from tokenizers import Padding, Tokenizer, Truncation
 
 from docqa.config import EmbeddingSettings
 from docqa.embeddings.base import Embedder, Vector
+from docqa.telemetry import span
 
 log = structlog.get_logger()
 
@@ -51,7 +52,8 @@ class OnnxEmbedder(Embedder):
         for start in range(0, len(texts), self._batch_size):
             batch = by_length[start : start + self._batch_size]
             # A thread keeps the server responsive while the network runs.
-            result = await asyncio.to_thread(self._run, [texts[index] for index in batch])
+            with span("embed", texts=len(batch)):
+                result = await asyncio.to_thread(self._run, [texts[index] for index in batch])
             vectors.update(zip(batch, result, strict=True))
         return [vectors[index] for index in range(len(texts))]
 

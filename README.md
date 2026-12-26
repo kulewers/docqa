@@ -17,7 +17,7 @@ Retrieval is written by hand on PostgreSQL with pgvector and BM25, without LangC
 - [x] 8. React interface
 - [x] 9. Agentic retrieval: the model plans and repeats its own searches
 - [x] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
-- [ ] 11. Metrics, logs and traces with the Grafana stack
+- [x] 11. Metrics, logs and traces with the Grafana stack
 - [ ] 12. End-to-end tests and GitHub Actions CI/CD
 - [ ] 13. Deployment to a VPS or EC2, backups, hardening
 - [ ] 14. LangChain and LlamaIndex as alternatives, chosen by configuration and compared
@@ -85,6 +85,42 @@ Limits for each visitor:
 
 The database, Redis and the worker are in a network without internet access. The API documentation and the
 health checks are not public.
+
+## Monitoring
+
+Metrics, logs and traces are in an extra Compose file, for when you need them:
+
+```sh
+docker compose -f compose.yaml -f compose.monitoring.yaml up -d --build --wait
+```
+
+Open <http://localhost:3000> for the dashboard. To go back, run `docker compose up -d --remove-orphans`.
+
+| Part | Keeps | Example |
+|---|---|---|
+| Prometheus | Metrics: numbers over time | How long do people wait for an answer? |
+| Loki | Logs: single events | Which document failed, and why? |
+| Tempo | Traces: the path of one request | Why did this question take 8 seconds? |
+| Grafana | Shows all three, and links them | |
+
+The API, the worker and Traefik send their data directly with OpenTelemetry's protocol, so no collector and
+no access to Docker is needed. If the monitoring is down, the app works as usual and that data is lost.
+Everything is kept for 14 days. The four containers use about 400 MB of memory.
+
+A trace shows every search, database query and call to the model with its tokens. An upload continues in the
+worker. Traces and metrics never contain questions, answers, file names or document text. An error in the
+log can contain a stack trace.
+
+In production, set `GRAFANA_PASSWORD` in `.env.production`, and use three files:
+
+```sh
+docker compose --env-file .env.production \
+  -f compose.prod.yaml -f compose.monitoring.yaml -f compose.prod.monitoring.yaml up -d --build --wait
+```
+
+Grafana is then open only to the server itself. From your own computer, run
+`ssh -L 3000:127.0.0.1:3000 <server>` and open <http://localhost:3000>. Traefik adds its access log, which
+contains the addresses of visitors.
 
 ## How an upload is processed
 
@@ -199,6 +235,7 @@ uv run python src/docqa/embeddings/download.py data/models/bge-small-en-v1.5
 uv run pytest -m model         # the real embedding model
 uv run pytest -m stack         # the running compose stack; questions also need the LLM
 uv run pytest -m production    # the production stack; set DOCQA_STACK_URL=https://localhost
+uv run pytest -m monitoring    # the stack with compose.monitoring.yaml; also needs the LLM
 uv run pytest -m evaluation    # search quality, needs Docker and the embedding model
 uv run pytest -m live          # calls the real LLM
 uv run ruff check . && uv run ruff format --check . && uv run mypy

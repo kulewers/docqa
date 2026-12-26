@@ -14,11 +14,15 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - **Stack:** Python 3.12 with uv, FastAPI, SQLAlchemy (async) with asyncpg, Alembic, PostgreSQL 17 with
   pgvector and pg_textsearch (image in `database/`), Celery with Redis, structlog. Interface: React with
   TypeScript, Vite, Tailwind CSS, shadcn/ui and TanStack Query. Production:
-  Traefik and nginx. Planned: the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
+  Traefik and nginx. Monitoring: OpenTelemetry with Prometheus, Loki, Tempo and Grafana. Planned: GitHub
+  Actions, one VPS or EC2 instance with Docker Compose.
 - **One address:** the browser reaches the interface and `/api` on the same origin. Vite forwards `/api`
   in development, and Traefik in production. There are no CORS rules, on purpose.
 - **Two stacks:** `compose.yaml` for development, `compose.prod.yaml` for production, each with its own data.
   Traefik reads its routes from `deploy/traefik/routes.yaml` and never gets the Docker socket.
+- **Monitoring is optional:** `compose.monitoring.yaml` is added to a stack when needed, and in production
+  together with `compose.prod.monitoring.yaml`. Every process pushes its data directly (OTLP), without a
+  collector and without the Docker socket. Pushing also avoids merging the metrics of the worker's processes.
 - **Accounts:** documents are private to their owner. Every repository method that serves a user takes
   `owner_id`. Logins are revocable tokens in an HttpOnly cookie, not JWTs.
 - **Embeddings:** `bge-small-en-v1.5` (English only, 384 dimensions) on ONNX Runtime.
@@ -40,6 +44,9 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - `api/`: routes under `/api`, except `/healthz` and `/readyz`. `api/dependencies.py` has the `Depends`.
 - `api/limits.py`: refuses large request bodies. Traefik could do this only by buffering, which breaks the
   answer stream.
+- `api/observer.py`: request ID and log entry. FastAPI itself traces and measures requests.
+- `telemetry.py`: every metric, the `span` helper and the start of sending. `logging.py` hands each log entry
+  to OpenTelemetry too. Without an address in `TelemetrySettings`, all of it does nothing.
 - `llm/`: `LLMClient.generate(messages, output_model)` returns a validated Pydantic object.
   `stream(messages, head)` returns a validated `head` first, then text in pieces (`streaming.py`).
 - `answering/`: `strategies.py` decides which searches to run. `service.py` turns a
@@ -49,7 +56,8 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
   implementation. `retrieval/search.py` holds the SQL.
 - `worker.py`: the Celery task. `reindex.py`: queues documents with outdated vectors.
 - `backend/evaluation/`: measures search and answers with `questions.toml`. Not part of the image.
-- `backend/tests/fakes.py`: in-memory versions of every dependency.
+- `backend/tests/fakes.py`: in-memory versions of every dependency. `recorder.py` does it for telemetry.
+- `deploy/monitoring/`: settings of Prometheus, Loki, Tempo and Grafana, and the dashboard.
 
 ## Code map (`frontend/src`)
 
@@ -76,6 +84,7 @@ uv run pytest -m model         # needs the downloaded embedding model, see READM
 uv run pytest -m evaluation    # search quality, needs Docker and the embedding model
 uv run pytest -m live          # needs the LLM server
 uv run pytest -m stack         # needs the running compose stack and the LLM server
+uv run pytest -m monitoring    # needs the stack with compose.monitoring.yaml and the LLM server
 uv run pytest -m production    # needs the production stack and DOCQA_STACK_URL=https://localhost
 ```
 
@@ -100,6 +109,12 @@ A change is done when all of them pass.
 - Show uploaded text and answers as plain text, never as HTML.
 - A new route that is expensive or can be abused needs a limit in `deploy/traefik/routes.yaml`. A route
   outside `/api` is not public in production.
+- Traces and metrics must not contain text of users or error messages, because those can quote it. Use `span`
+  and `mark_failed` from `telemetry.py`, which record only the type of an error.
+- Every value of a metric label is stored separately. Never use an ID as a label.
+- In an async generator, do not hold `span` open across a `yield`. Use `tracer.start_span` there.
+- Start telemetry after the fork of a process pool, as in `worker.py`.
+- The dashboard is changed in `docqa.json`, not in Grafana. A renamed metric must be renamed there too.
 - Never commit `.env` or `.env.production`. When a setting is added, update both example files, and both
   Compose files if the value differs inside Docker.
 - Check the installed version of a library instead of guessing its API, and do not silence mypy to get
@@ -108,6 +123,11 @@ A change is done when all of them pass.
 
 ## Known gaps
 
+- PostgreSQL, Redis and the main process of the worker send nothing to the monitoring. Their logs are only
+  in `docker compose logs`. There are no alerts yet, and the browser is not part of a trace.
+- A process that is killed loses its last seconds of telemetry.
+- `created-timestamp-zero-ingestion` is an experimental feature of Prometheus. Without it, `increase()` misses
+  what a process counted before its first sample.
 - Certificates from Let's Encrypt are configured but not tested, because that needs a public domain.
 - Rate limits count per address, so people behind one shared address share them. Docker Desktop hides the
   real addresses: there, all visitors count as one.

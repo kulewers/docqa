@@ -8,6 +8,7 @@ from dataclasses import replace
 
 from docqa.embeddings.base import Embedder
 from docqa.retrieval.search import ChunkSearch, SearchHit
+from docqa.telemetry import span
 
 
 class Retriever(ABC):
@@ -56,9 +57,10 @@ class HybridRetriever(Retriever):
 
     async def retrieve(self, owner_id: uuid.UUID, query: str, limit: int) -> Sequence[SearchHit]:
         candidates = max(limit, self._CANDIDATES)
-        rankings = await asyncio.gather(
-            *(retriever.retrieve(owner_id, query, candidates) for retriever in self._retrievers)
-        )
+        with span("search"):
+            rankings = await asyncio.gather(
+                *(retriever.retrieve(owner_id, query, candidates) for retriever in self._retrievers)
+            )
         hits: dict[uuid.UUID, SearchHit] = {}
         scores: dict[uuid.UUID, float] = {}
         for ranking in rankings:

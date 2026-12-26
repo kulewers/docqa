@@ -1,0 +1,51 @@
+# Connects compose.monitoring.yaml to the production stack. It always needs all three files, in this order:
+#
+#   docker compose --env-file .env.production \
+#     -f compose.prod.yaml -f compose.monitoring.yaml -f compose.prod.monitoring.yaml up -d --build --wait
+#
+# Grafana listens on the server itself only. Reach it through SSH: ssh -L 3000:127.0.0.1:3000 <server>
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [monitoring]
+  logging:
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  # In addition to their networks in compose.prod.yaml.
+  api:
+    networks: [monitoring]
+  worker:
+    networks: [monitoring]
+
+  traefik:
+    networks: [monitoring]
+    # Docker puts the `command` of compose.prod.yaml behind this, so only the new options are here.
+    entrypoint:
+      - /entrypoint.sh
+      - --experimental.otlplogs=true
+      - --accesslog.otlp.http.endpoint=http://loki:3100/otlp/v1/logs
+      - --accesslog.dualoutput=true
+      - --tracing.otlp.http.endpoint=http://tempo:4318/v1/traces
+      - --metrics.otlp.http.endpoint=http://prometheus:9090/api/v1/otlp/v1/metrics
+
+  prometheus: *service
+  loki: *service
+  tempo: *service
+
+  grafana:
+    <<: *service
+    # An internal network cannot publish a port, so Grafana needs a second one.
+    networks: [monitoring, grafana]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set it in .env.production}
+
+networks:
+  # Separate from the database, because Traefik is in it. No way out to the internet.
+  monitoring:
+    internal: true
+  grafana:

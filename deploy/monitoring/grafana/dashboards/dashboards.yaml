@@ -1,0 +1,9 @@
+apiVersion: 1
+
+providers:
+  - name: docqa
+    type: file
+    # The file in the repository is the only source. Export a change from Grafana and commit it.
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards

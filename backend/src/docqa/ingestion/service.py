@@ -1,8 +1,10 @@
 """Ingestion in two halves: DocumentService runs in the API, DocumentProcessor in the worker."""
 
 import hashlib
+import time
 import uuid
 from pathlib import PureWindowsPath
+from typing import Literal
 
 import structlog
 
@@ -14,6 +16,7 @@ from docqa.ingestion.jobs import JobQueue
 from docqa.ingestion.parsing import DocumentParseError, ParserRegistry, detect_media_type
 from docqa.ingestion.passages import Passage
 from docqa.ingestion.storage import FileStorage
+from docqa.telemetry import document_duration, span
 
 log = structlog.get_logger()
 
@@ -99,24 +102,35 @@ class DocumentProcessor:
         self._embedder = embedder
 
     async def process(self, document_id: uuid.UUID) -> None:
+        start = time.perf_counter()
+        outcome = "interrupted"  # By an error or the time limit. The worker decides what is next.
+        try:
+            outcome = await self._process(document_id)
+        finally:
+            document_duration.record(time.perf_counter() - start, {"outcome": outcome})
+
+    async def _process(self, document_id: uuid.UUID) -> Literal["ready", "failed", "skipped"]:
         document = await self._documents.begin_processing(document_id)
         if document is None:
             log.info("document_skipped")
-            return
+            return "skipped"
         if document.attempts > MAX_ATTEMPTS:
             await self.fail(document_id, "Processing failed repeatedly.")
-            return
+            return "failed"
         try:
             content = await self._storage.load(document_id)
-            passages = self._parsers.parse(document.media_type, content)
+            with span("parse", bytes=len(content)):
+                passages = self._parsers.parse(document.media_type, content)
         except DocumentParseError as exc:
             # Trying again would give the same result, so this ends here.
             await self.fail(document_id, str(exc))
-            return
-        chunks = self._chunker.chunk(passages)
+            return "failed"
+        with span("chunk", passages=len(passages)):
+            chunks = self._chunker.chunk(passages)
         embeddings = await self._embedder.embed_passages([self._searchable(c) for c in chunks])
         await self._documents.finish(document_id, chunks, embeddings, self._embedder.model)
         log.info("document_ready", passages=len(passages), chunks=len(chunks))
+        return "ready"
 
     @staticmethod
     def _searchable(chunk: Passage) -> str:

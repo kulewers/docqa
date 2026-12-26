@@ -3,7 +3,8 @@
 # split      "tune" may be used to choose prompts and settings. "check" shows whether a choice also
 #            works on questions it was not chosen with, so never choose anything by looking at it.
 # kind       words: shares words with the text. meaning: says it differently. code: depends on an exact
-#            code or number. followup: needs `history`. unanswerable: must be refused.
+#            code or number. combined: asks for several things. chained: one passage
+#            says what to look for next. followup: needs `history`. unanswerable: must be refused.
 # evidence   A passage that contains one of these quotes, in its text or heading, answers the question.
 # facts      The answer must contain every entry. "|" separates alternatives.
 
@@ -597,3 +598,235 @@ split = "check"
 kind = "unanswerable"
 document = "markdownlint"
 question = "How much memory does markdownlint need?"
+
+# Combined and chained questions need all of their parts: `evidence`, and every entry of `also`.
+
+[[question]]
+id = "combined-01"
+split = "tune"
+kind = "combined"
+document = "markdownlint"
+question = "How long may a line be by default, and how many blank lines in a row are allowed?"
+evidence = [
+    "`line_length`: Number of characters (`integer`, default `80`)",
+]
+also = [
+    { document = "markdownlint", evidence = ["`maximum`: Consecutive blank lines (`integer`, default `1`)"] },
+]
+facts = ["80", "1|one"]
+
+[[question]]
+id = "combined-02"
+split = "check"
+kind = "combined"
+document = "radon"
+question = "How often should I repeat the radon test after a repair, and how often are building energy codes updated?"
+evidence = [
+    "retest your home every two",
+]
+also = [
+    { document = "energy", evidence = ["every 3 years"] },
+]
+facts = ["two years|2 years", "3 years|three years"]
+
+[[question]]
+id = "combined-03"
+split = "tune"
+kind = "combined"
+document = "radon"
+question = "At 4 pCi/L, how many of 1,000 people could get lung cancer if they smoked, and how many if they never smoked?"
+evidence = [
+    "4 pCi/L About 62 people",
+]
+also = [
+    { document = "radon", evidence = ["4 pCi/L About 7 people"] },
+]
+facts = ["62", "7"]
+
+[[question]]
+id = "combined-04"
+split = "check"
+kind = "combined"
+document = "energy"
+question = "Which temperature is right for my refrigerator, and which for the water heater if my dishwasher heats its own water?"
+evidence = [
+    "Set the temperature at 35",
+]
+also = [
+    { document = "energy", evidence = ["set your water heater to 120"] },
+]
+facts = ["35", "38", "120"]
+
+[[question]]
+id = "combined-05"
+split = "tune"
+kind = "combined"
+document = "energy"
+question = "What can save more on heating and cooling: sealing air leaks or adding low-e storm windows?"
+evidence = [
+    "you can save 10%-20% on your heating",
+]
+also = [
+    { document = "energy", evidence = ["which can save you 10%-30%"] },
+]
+facts = ["storm", "20", "30"]
+
+[[question]]
+id = "combined-06"
+split = "check"
+kind = "combined"
+document = "wled"
+question = "I want 700 LEDs on GPIO pin 3 of an ESP8266. Is that fine for the pin, and for WLED in general?"
+evidence = [
+    "Why can I only use 500 LEDs",
+]
+also = [
+    { document = "wled", evidence = ["750 is the recommended maximum"] },
+]
+facts = ["500", "750"]
+
+[[question]]
+id = "combined-07"
+split = "tune"
+kind = "combined"
+document = "wled"
+question = "What voltage does the WS2811 need, and what is its colour order?"
+evidence = [
+    "WS2811 (12V power",
+]
+also = [
+    { document = "wled", evidence = ["WS2811 uses RGB"] },
+]
+facts = ["12v|12", "rgb"]
+
+[[question]]
+id = "combined-08"
+split = "check"
+kind = "combined"
+document = "wled"
+question = "How many LEDs does WLED assume by default, and how many does it recommend at most?"
+evidence = [
+    "By default the LED count is set to 30",
+]
+also = [
+    { document = "wled", evidence = ["750 is the recommended maximum"] },
+]
+facts = ["30", "750"]
+
+# In a chained question, one part says what to look for in the next.
+
+[[question]]
+id = "chained-01"
+split = "tune"
+kind = "chained"
+document = "energy"
+question = "How much insulation is recommended for an uninsulated floor in Fairbanks North Star, Alaska?"
+evidence = [
+    "8 - Fairbanks North Star",
+]
+also = [
+    { document = "energy", evidence = ["7 and 8 R60 R49 R38"] },
+]
+facts = ["R38|R-38"]
+
+[[question]]
+id = "chained-02"
+split = "check"
+kind = "chained"
+document = "energy"
+question = "How much insulation is recommended for an uninsulated attic in Hawaii?"
+evidence = [
+    "Zone 1 includes Hawaii",
+]
+also = [
+    { document = "energy", evidence = ["1 R30-R49 R19-R38"] },
+]
+facts = ["R30|R-30", "R49|R-49"]
+
+[[question]]
+id = "chained-03"
+split = "tune"
+kind = "chained"
+document = "energy"
+question = "How much insulation is recommended for an uninsulated floor in Sitka, Alaska?"
+evidence = [
+    "5 - Sitka",
+]
+also = [
+    { document = "energy", evidence = ["4 Marine and 5 R60 R49 R30"] },
+]
+facts = ["R30|R-30"]
+
+[[question]]
+id = "chained-04"
+split = "check"
+kind = "chained"
+document = "energy"
+question = "How much insulation is recommended for an uninsulated floor on Kodiak Island, Alaska?"
+evidence = [
+    "6 - Kodiak Island",
+]
+also = [
+    { document = "energy", evidence = ["6 R60 R49 R30"] },
+]
+facts = ["R30|R-30"]
+
+[[question]]
+id = "chained-05"
+split = "tune"
+kind = "chained"
+document = "radon"
+question = "Of 1,000 people who never smoked, how many could get lung cancer at the level at which the EPA says a home should be fixed?"
+evidence = [
+    "Fix your home if your radon level is 4 picocuries",
+    "4 pCi/L or higher",
+    "Fix your home if your long-",
+]
+also = [
+    { document = "radon", evidence = ["4 pCi/L About 7 people"] },
+]
+facts = ["7"]
+
+[[question]]
+id = "chained-06"
+split = "check"
+kind = "chained"
+document = "radon"
+question = "Of 1,000 smokers, how many could get lung cancer at twice the level at which the EPA says a home should be fixed?"
+evidence = [
+    "Fix your home if your radon level is 4 picocuries",
+    "4 pCi/L or higher",
+    "Fix your home if your long-",
+]
+also = [
+    { document = "radon", evidence = ["8 pCi/L About 120 people"] },
+]
+facts = ["120"]
+
+[[question]]
+id = "chained-07"
+split = "tune"
+kind = "chained"
+document = "wled"
+question = "Which colour order does the LED use that can be put in front of a strip as a replacement for a level shifter?"
+evidence = [
+    "chaining a single WS2812B pixel in front",
+]
+also = [
+    { document = "wled", evidence = ["WS2812B and most related chips use GRB"] },
+]
+facts = ["grb"]
+
+[[question]]
+id = "chained-08"
+split = "check"
+kind = "chained"
+document = "markdownlint"
+question = "Which other rule should I customize when I change the number of blank lines around headings, and what is its default?"
+evidence = [
+    "MD012/no-multiple-blanks",
+]
+also = [
+    { document = "markdownlint", evidence = ["`maximum`: Consecutive blank lines (`integer`, default `1`)"] },
+]
+facts = ["md012", "1|one"]

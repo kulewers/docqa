@@ -13,7 +13,8 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
   failure.
 - **Stack:** Python 3.12 with uv, FastAPI, SQLAlchemy (async) with asyncpg, Alembic, PostgreSQL 17 with
   pgvector and pg_textsearch (image in `database/`), Celery with Redis, structlog. Interface: React with
-  TypeScript, Vite, Tailwind CSS, shadcn/ui and TanStack Query. Planned: Traefik, the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
+  TypeScript, Vite, Tailwind CSS, shadcn/ui and TanStack Query. Planned: Traefik,
+  the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
 - **One address:** the browser reaches the interface and `/api` on the same origin. Vite forwards `/api`
   in development, and Traefik will do it in production. There are no CORS rules, on purpose.
 - **Accounts:** documents are private to their owner. Every repository method that serves a user takes
@@ -23,6 +24,8 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
   shown. Answers are based on passages only; history is used only to rewrite a follow-up.
 - **Search is hybrid:** vectors and BM25 keywords, merged by `HybridRetriever` with
   reciprocal rank fusion.
+- **Searching is a loop of our own** (`AgenticSearch`), without an agent framework. Code sets the limits
+  and the owner; the model only chooses the words. `SingleSearch` stays available by configuration.
 - **Vector search is exact, without an HNSW index.** The reason is in `retrieval/search.py`.
 - **"I don't know":** every citation needs an exact quote that `answering/quotes.py` finds in
   the passage.
@@ -35,7 +38,8 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - `api/`: routes under `/api`, except `/healthz` and `/readyz`. `api/dependencies.py` has the `Depends`.
 - `llm/`: `LLMClient.generate(messages, output_model)` returns a validated Pydantic object.
   `stream(messages, head)` returns a validated `head` first, then text in pieces (`streaming.py`).
-- `answering/`: `service.py` turns a question into events, checks the citations and stores the turn.
+- `answering/`: `strategies.py` decides which searches to run. `service.py` turns a
+  question into events, checks the citations and stores the turn.
   `prompts.py` has the prompts and the shape of the replies.
 - `embeddings/`, `retrieval/`, `ingestion/`, `auth/`, `db/`: each has its abstract class next to its
   implementation. `retrieval/search.py` holds the SQL.
@@ -112,6 +116,12 @@ A change is done when all of them pass.
 - Keyword search is English only, like the embedding model.
 - Rarely, the local test model answers in another language than the question. A low temperature was
   measured and did not improve the answers.
+- Agentic search takes almost three times as long as a single search (4.6 s instead of 1.7 s), also for
+  easy questions, because the model reviews the passages first.
+- When a question has several parts, an answer sometimes cites a source for only one of them. Code checks
+  the quotes that are there, not whether one is missing.
+- An answer can contain a wrong side remark without a citation, for example the wrong climate zone next to
+  the right value.
 - The evaluation set is small, in English, and scored with fixed facts. Each question has only four
   documents to search in.
 - A valid quote proves that the words are in the document, not that they support the answer.

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from docqa.answering.prompts import Evidence, Quote, StandaloneQuestion
+from docqa.answering.prompts import Evidence, Quote, SearchPlan, StandaloneQuestion
 from docqa.answering.service import NOT_FOUND
 from docqa.llm.base import LLMError, LLMResponseError, LLMTimeoutError, LLMUnavailableError
 from docqa.main import build_app
@@ -279,3 +279,19 @@ def test_passages_cannot_break_out_of_their_quotes() -> None:
     assert prompt.count("\nQuestion:\n") == 1
     [data] = json.loads(prompt.removeprefix("Passages:\n").split("\n\nQuestion:\n")[0])
     assert data["text"] == attack
+
+
+def test_further_searches_are_shown_before_the_answer() -> None:
+    fakes = Fakes(search="agentic")
+    fakes.retriever.hits = HITS[:1]
+    fakes.retriever.hits_for = {"pump color": HITS[1:]}
+    fakes.llm.replies = [
+        SearchPlan(missing=["color"], queries=["pump color"]),
+        SearchPlan(missing=[], queries=[]),
+    ]
+    fakes.llm.streams = [[evidence(1, 2), "14 kg and blue."]]
+    client = log_in(fakes)
+    events = read_events(ask(client, start(client), "How heavy is it, and which color?"))
+    assert [name for name, _ in events] == ["searching", "start", "text", "done"]
+    assert events[0][1] == {"queries": ["pump color"]}
+    assert [c["page_number"] for c in events[1][1]["citations"]] == [3, 4]

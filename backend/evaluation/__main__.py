@@ -33,7 +33,7 @@ async def measure_search(pipeline: Pipeline, questions: Sequence[Question]) -> N
     limit = AnsweringSettings().passages
     asked = [q for q in questions if q.answerable and q.kind is not Kind.FOLLOWUP]
     print(f"\nSearch: is a passage with the answer among the best {limit}?\n")
-    kinds = [Kind.WORDS, Kind.MEANING, Kind.CODE]
+    kinds = [Kind.WORDS, Kind.MEANING, Kind.CODE, Kind.COMBINED, Kind.CHAINED]
     print(f"{'':10}" + "".join(f"{kind:>10}" for kind in kinds) + f"{'all':>20}{'MRR':>8}")
     missed: list[str] = []
     for name, retriever in pipeline.retrievers.items():
@@ -54,21 +54,25 @@ async def measure_search(pipeline: Pipeline, questions: Sequence[Question]) -> N
 
 
 async def measure_answers(
-    pipeline: Pipeline, questions: Sequence[Question], repeat: int, parallel: int
+    pipeline: Pipeline,
+    questions: Sequence[Question],
+    settings: AnsweringSettings,
+    repeat: int,
+    parallel: int,
 ) -> None:
     llm = create_llm(Settings().llm)
     slots = asyncio.Semaphore(parallel)
 
     async def ask(question: Question) -> AnswerResult:
         async with slots:
-            return await pipeline.answer(llm, question)
+            return await pipeline.answer(llm, question, settings)
 
     try:
         results = await asyncio.gather(*(ask(q) for _ in range(repeat) for q in questions))
     finally:
         await llm.aclose()
 
-    print(f"\nAnswers: {len(questions)} questions, asked {repeat} times each\n")
+    print(f"\nAnswers with {settings.search} search: {len(questions)} questions, {repeat} times\n")
     for kind in Kind:
         if of_kind := [r for r in results if r.question.kind is kind]:
             print(f"{kind:14}{rate(sum(r.correct for r in of_kind), len(of_kind)):>20}")
@@ -86,13 +90,15 @@ async def measure_answers(
     print()
     for label, count in counts.items():
         print(f"{label:40}{count}")
+    again = sum(len(r.searches) > 1 for r in results)
+    print(f"{'searched again':40}{again} of {len(results)}")
     seconds = sorted(r.seconds for r in results)
     print(f"{'typical time / slowest':40}{seconds[len(seconds) // 2]:.1f} s / {seconds[-1]:.1f} s")
     print("\nWrong:")
     for r in sorted(results, key=lambda r: r.question.id):
         if not r.correct:
             print(f"  {r.question.id} {r.question.question}")
-            print(f"    searched for: {r.searched_for}")
+            print(f"    searched for: {r.searches}")
             print(f"    quoted: {r.quotes}")
             print(f"    {r.error or r.text[:300]}")
 
@@ -101,18 +107,27 @@ async def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m evaluation")
     parser.add_argument("what", choices=["search", "answers"])
     parser.add_argument("--split", choices=["tune", "check", "all"], default="all")
+    parser.add_argument("--kind", type=Kind, choices=list(Kind), help="only this kind")
+    parser.add_argument("--search", choices=["single", "agentic"], help="how answers are searched")
     parser.add_argument("--repeat", type=int, default=1, help="answers vary, so ask more often")
     parser.add_argument("--parallel", type=int, default=1, help="questions at the same time")
     parser.add_argument("--verbose", action="store_true", help="show warnings, such as bad quotes")
     options = parser.parse_args()
 
     configure_logging("WARNING" if options.verbose else "ERROR", json=False)
-    questions = [q for q in load_questions() if options.split in (q.split, "all")]
+    questions = [
+        q
+        for q in load_questions()
+        if options.split in (q.split, "all") and options.kind in (q.kind, None)
+    ]
     async with open_pipeline() as pipeline:
         if options.what == "search":
             await measure_search(pipeline, questions)
         else:
-            await measure_answers(pipeline, questions, options.repeat, options.parallel)
+            settings = AnsweringSettings()
+            if options.search:
+                settings = settings.model_copy(update={"search": options.search})
+            await measure_answers(pipeline, questions, settings, options.repeat, options.parallel)
 
 
 if __name__ == "__main__":

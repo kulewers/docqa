@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from docqa.answering.service import (
     AnswerEvent,
     AnswerFinished,
+    AnswerSearching,
     AnswerStarted,
     AnswerText,
     Citation,
@@ -163,6 +164,7 @@ async def ask_question(
 ) -> AsyncIterator[ServerSentEvent]:
     """Answer from the user's documents, as server-sent events.
 
+    - `searching`: the next `queries`, when the model searches again. Often there are none.
     - `start`: `standalone_question`, `answerable` and `citations`. These are final.
     - `text`: the next piece of the answer, in `text`.
     - `done`: the stored turn. Without this event the answer is incomplete and was not stored.
@@ -181,6 +183,8 @@ async def ask_question(
 
 def _to_sse(event: AnswerEvent) -> ServerSentEvent:
     match event:
+        case AnswerSearching():
+            return ServerSentEvent(event="searching", data=event)
         case AnswerStarted():
             return ServerSentEvent(event="start", data=event)
         case AnswerText():

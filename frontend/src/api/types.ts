@@ -13,6 +13,7 @@ export type Citation = Schemas["Citation"];
 
 /** What the answer stream sends. OpenAPI cannot describe these events, so they are written by hand. */
 export type AnswerEvent =
+  | { type: "searching"; data: { queries: string[] } }
   | {
       type: "start";
       data: Pick<Turn, "standalone_question" | "answerable" | "citations">;

@@ -69,6 +69,9 @@ test("the first question starts a conversation and shows the answer with its sou
   expect(await screen.findByText("Searching your documents…")).toBeVisible();
   expect(window.location.pathname).toBe("/chat/c1");
 
+  stream?.send({ type: "searching", data: { queries: ["pump weight"] } });
+  expect(await screen.findByText("Also searching for: pump weight")).toBeVisible();
+
   stream?.send({
     type: "start",
     data: { standalone_question: "How heavy?", answerable: true, citations: [CITATION] },

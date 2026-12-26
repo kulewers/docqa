@@ -125,8 +125,14 @@ class AnsweringSettings(BaseSettings):
         env_prefix="DOCQA_ANSWERING_", env_file=".env", extra="ignore"
     )
 
-    # How many passages the model may read for one answer.
+    # "agentic" lets the model search again for what is still missing. "single" searches once, which
+    # is faster but misses more answers that need several passages.
+    search: Literal["single", "agentic"] = "agentic"
+    # How many passages the first search gives to the model.
     passages: PositiveInt = 6
+    # Only for "agentic": how often it may search, and how many passages each later search adds.
+    max_rounds: PositiveInt = 3
+    extra_passages: PositiveInt = 3
     # How many earlier questions and answers help to understand a follow-up.
     history_turns: PositiveInt = 5
 

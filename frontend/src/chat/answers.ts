@@ -9,6 +9,8 @@ import type { Citation, ConversationWithTurns, Turn } from "@/api/types";
 export interface OpenAnswer {
   question: string;
   status: "waiting" | "writing" | "failed";
+  /** Further searches that the model asked for, while it is still searching. */
+  searches: string[];
   /** What was searched for. Known once the answer starts. */
   standaloneQuestion?: string;
   answerable?: boolean;
@@ -45,7 +47,7 @@ export class AnswerStore {
     if (this.running.has(conversationId)) return;
     const controller = new AbortController();
     this.running.set(conversationId, controller);
-    let answer: OpenAnswer = { question, status: "waiting", citations: [], text: "" };
+    let answer: OpenAnswer = { question, status: "waiting", searches: [], citations: [], text: "" };
     const update = (change: Partial<OpenAnswer>) => {
       // After `clear`, a late event must not bring back what belonged to another user.
       if (this.running.get(conversationId) !== controller) return;
@@ -62,6 +64,9 @@ export class AnswerStore {
       if (!response.body) throw new Error("The response has no body");
       for await (const event of readEvents(response.body)) {
         switch (event.type) {
+          case "searching":
+            update({ searches: [...answer.searches, ...event.data.queries] });
+            break;
           case "start":
             update({
               status: "writing",

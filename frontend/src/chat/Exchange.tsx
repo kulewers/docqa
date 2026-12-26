@@ -61,7 +61,14 @@ export function OpenExchange({ answer, onRetry }: { answer: OpenAnswer; onRetry:
       {/* Screen readers wait until the answer is complete instead of reading every piece. */}
       <div aria-live="polite" aria-busy={answer.status !== "failed"} className="space-y-3">
         {answer.status === "waiting" && (
-          <p className="animate-pulse text-sm text-muted-foreground">Searching your documents…</p>
+          <div className="animate-pulse space-y-1 text-sm text-muted-foreground">
+            <p>Searching your documents…</p>
+            {answer.searches.map((query) => (
+              <p key={query} className="[overflow-wrap:anywhere]">
+                Also searching for: {query}
+              </p>
+            ))}
+          </div>
         )}
         {answer.text && <AnswerText text={answer.text} answerable={answer.answerable} />}
         <Citations citations={answer.citations} />

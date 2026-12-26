@@ -17,6 +17,8 @@ class Kind(StrEnum):
     WORDS = "words"
     MEANING = "meaning"
     CODE = "code"
+    COMBINED = "combined"
+    CHAINED = "chained"
     FOLLOWUP = "followup"
     UNANSWERABLE = "unanswerable"
 
@@ -24,6 +26,15 @@ class Kind(StrEnum):
 class Exchange(BaseModel):
     question: str
     answer: str
+
+
+class Part(BaseModel):
+    """One of the things a question asks for, with the quotes that answer it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document: str
+    evidence: list[str]
 
 
 class Question(BaseModel):
@@ -36,11 +47,16 @@ class Question(BaseModel):
     question: str
     history: Exchange | None = None
     evidence: list[str] = []
+    also: list[Part] = []
     facts: list[str] = []
 
     @property
     def answerable(self) -> bool:
         return self.kind is not Kind.UNANSWERABLE
+
+    @property
+    def parts(self) -> list[Part]:
+        return [Part(document=self.document, evidence=self.evidence), *self.also]
 
     @model_validator(mode="after")
     def fields_must_fit_the_kind(self) -> Self:
@@ -48,11 +64,19 @@ class Question(BaseModel):
             raise ValueError("answerable questions need evidence and facts, others have none")
         if (self.kind is Kind.FOLLOWUP) != (self.history is not None):
             raise ValueError("a followup needs history, and nothing else has it")
+        if (self.kind in (Kind.COMBINED, Kind.CHAINED)) != bool(self.also):
+            raise ValueError("only combined and chained questions have several parts")
         return self
 
-    def is_evidence(self, content: str, heading: str | None) -> bool:
-        passage = f"{heading}\n{content}" if heading else content
-        return any(contains_quote(passage, quote) for quote in self.evidence)
+    def found_at(self, passages: Iterable[tuple[str, str | None]]) -> int | None:
+        """How many passages (content, heading) must be read until every part is answered."""
+        texts = [f"{heading}\n{content}" if heading else content for content, heading in passages]
+        positions = [
+            position(any(contains_quote(text, quote) for quote in part.evidence) for text in texts)
+            for part in self.parts
+        ]
+        found = [p for p in positions if p is not None]
+        return max(found) if len(found) == len(positions) else None
 
     def has_facts(self, answer: str) -> bool:
         return all(_contains_fact(answer, fact) for fact in self.facts)

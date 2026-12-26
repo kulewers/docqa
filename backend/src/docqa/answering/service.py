@@ -16,11 +16,11 @@ from docqa.answering.prompts import (
     rewrite_messages,
 )
 from docqa.answering.quotes import contains_quote
+from docqa.answering.strategies import SearchStrategy
 from docqa.config import AnsweringSettings
 from docqa.db.models import Turn
 from docqa.db.repositories import ConversationRepository
 from docqa.llm.base import LLMClient, LLMResponseError
-from docqa.retrieval.retriever import Retriever
 from docqa.retrieval.search import SearchHit
 
 log = structlog.get_logger()
@@ -48,8 +48,18 @@ class Citation(BaseModel):
 
 
 @dataclass(frozen=True)
+class AnswerSearching:
+    """The model searches again. Comes only before `AnswerStarted`, and possibly several times."""
+
+    queries: list[str]
+
+
+@dataclass(frozen=True)
 class AnswerStarted:
-    """Always the first event. It is final: no later event changes the verdict or the citations."""
+    """Comes exactly once, before the text.
+
+    It is final: no later event changes the verdict or the citations.
+    """
 
     standalone_question: str
     answerable: bool
@@ -70,19 +80,19 @@ class AnswerFinished:
     turn: Turn
 
 
-type AnswerEvent = AnswerStarted | AnswerText | AnswerFinished
+type AnswerEvent = AnswerSearching | AnswerStarted | AnswerText | AnswerFinished
 
 
 class AnswerService:
     def __init__(
         self,
         conversations: ConversationRepository,
-        retriever: Retriever,
+        strategy: SearchStrategy,
         llm: LLMClient,
         settings: AnsweringSettings,
     ) -> None:
         self._conversations = conversations
-        self._retriever = retriever
+        self._strategy = strategy
         self._llm = llm
         self._settings = settings
 
@@ -97,7 +107,15 @@ class AnswerService:
             conversation_id, owner_id, last=self._settings.history_turns
         )
         standalone = await self._make_standalone(question, history)
-        passages = await self._retriever.retrieve(owner_id, standalone, self._settings.passages)
+
+        passages: Sequence[SearchHit] = []
+        searches = 0
+        async with aclosing(self._strategy.search(owner_id, standalone)) as rounds:
+            async for found in rounds:
+                if searches:
+                    yield AnswerSearching(found.queries)
+                searches += len(found.queries)
+                passages = found.passages
 
         citations: list[Citation] = []
         answer = ""
@@ -136,6 +154,7 @@ class AnswerService:
         log.info(
             "question_answered",
             answerable=turn.answerable,
+            searches=searches,
             passages=len(passages),
             citations=len(citations),
             duration_ms=round((time.perf_counter() - start) * 1000, 1),

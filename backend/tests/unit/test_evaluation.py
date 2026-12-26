@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from evaluation.documents import DOCUMENTS
 from evaluation.questions import (
     Kind,
+    Part,
     Question,
     likely_range,
     load_questions,
@@ -52,9 +53,18 @@ def test_every_fact_is_needed() -> None:
 
 
 def test_evidence_may_be_in_the_heading() -> None:
-    assert question("x").is_evidence("It weighs\n14 kg.", None)
-    assert question("x").is_evidence("Yes.", "Pump weighs 14 kg")
-    assert not question("x").is_evidence("It weighs 15 kg.", "Weight")
+    assert question("x").found_at([("Yes.", None), ("It weighs\n14 kg.", None)]) == 2
+    assert question("x").found_at([("Yes.", "Pump weighs 14 kg")]) == 1
+    assert question("x").found_at([("It weighs 15 kg.", "Weight")]) is None
+
+
+def test_a_combined_question_needs_all_of_its_parts() -> None:
+    also = [Part(document="radon", evidence=["painted blue"])]
+    combined = question("x").model_copy(update={"kind": Kind.COMBINED, "also": also})
+    weight, other, color = ("It weighs 14 kg.", None), ("Yes.", None), ("Painted blue.", None)
+    assert combined.found_at([weight, other, color]) == 3
+    assert combined.found_at([weight, other]) is None
+    assert combined.found_at([]) is None
 
 
 def test_positions_and_mean_reciprocal_rank() -> None:
@@ -72,7 +82,7 @@ def test_a_few_questions_prove_little() -> None:
 
 def test_the_question_set_is_complete_and_balanced() -> None:
     questions = load_questions()
-    assert len({q.id for q in questions}) == len(questions) == 60
+    assert len({q.id for q in questions}) == len(questions) == 76
     assert {q.document for q in questions} == {d.name for d in DOCUMENTS}
     assert sum(not q.answerable for q in questions) == 20
     for kind in Kind:
@@ -86,6 +96,7 @@ def test_incomplete_questions_are_refused() -> None:
         {"facts": []},
         {"kind": "unanswerable"},
         {"kind": "followup"},
+        {"kind": "combined"},
         {"typo": 1},
     ]
     for change in changes:

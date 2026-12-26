@@ -14,7 +14,14 @@ from alembic.config import Config
 from pydantic import SecretStr
 from testcontainers.community.postgres import PostgresContainer
 
-from docqa.answering.service import AnswerFinished, AnswerService, AnswerStarted, Citation
+from docqa.answering.service import (
+    AnswerFinished,
+    AnswerSearching,
+    AnswerService,
+    AnswerStarted,
+    Citation,
+)
+from docqa.answering.strategies import create_strategy
 from docqa.config import AnsweringSettings, ChunkingSettings, DatabaseSettings, EmbeddingSettings
 from docqa.db.database import Database
 from docqa.db.models import Conversation, Document, Turn, User
@@ -37,7 +44,7 @@ from docqa.retrieval.retriever import (
 )
 from docqa.retrieval.search import PostgresChunkSearch
 from evaluation.documents import DOCUMENTS
-from evaluation.questions import Question, position
+from evaluation.questions import Question
 
 BACKEND = Path(__file__).parents[1]
 IMAGE = "docqa-database"
@@ -65,7 +72,7 @@ class AnswerResult:
     has_facts: bool
     text: str
     quotes: list[str]
-    searched_for: str
+    searches: list[str]
     seconds: float
     error: str | None = None
 
@@ -93,17 +100,22 @@ class Pipeline:
     async def find(
         self, retriever: Retriever, questions: Sequence[Question], limit: int
     ) -> list[int | None]:
-        """For each question, the position of the first passage that answers it."""
+        """For each question, the position at which all of its parts are found."""
         positions = []
         for question in questions:
             hits = await retriever.retrieve(self._owner_id, question.question, limit)
-            positions.append(position(question.is_evidence(h.content, h.heading) for h in hits))
+            positions.append(question.found_at((h.content, h.heading) for h in hits))
         return positions
 
-    async def answer(self, llm: LLMClient, question: Question) -> AnswerResult:
+    async def answer(
+        self, llm: LLMClient, question: Question, settings: AnsweringSettings
+    ) -> AnswerResult:
         """Ask in a conversation of its own, exactly as the API does."""
         service = AnswerService(
-            self._conversations, self.retrievers["hybrid"], llm, AnsweringSettings()
+            self._conversations,
+            create_strategy(settings, self.retrievers["hybrid"], llm),
+            llm,
+            settings,
         )
         conversation = Conversation(id=uuid.uuid4(), owner_id=self._owner_id)
         await self._conversations.add(conversation)
@@ -124,12 +136,16 @@ class Pipeline:
         start = time.perf_counter()
         citations: list[Citation] = []
         turn: Turn | None = None
-        searched_for, error = "", None
+        searches: list[str] = []
+        error = None
         try:
             async for event in service.ask(self._owner_id, conversation.id, question.question):
                 match event:
+                    case AnswerSearching():
+                        searches += event.queries
                     case AnswerStarted():
-                        citations, searched_for = event.citations, event.standalone_question
+                        citations = event.citations
+                        searches.insert(0, event.standalone_question)
                     case AnswerFinished():
                         turn = event.turn
         except LLMError as exc:
@@ -138,11 +154,12 @@ class Pipeline:
         return AnswerResult(
             question=question,
             answered=bool(citations),
-            cites_evidence=any(question.is_evidence(c.content or "", c.heading) for c in citations),
+            cites_evidence=question.found_at((c.content or "", c.heading) for c in citations)
+            is not None,
             has_facts=question.has_facts(text),
             text=text,
             quotes=[quote for citation in citations for quote in citation.quotes],
-            searched_for=searched_for,
+            searches=searches,
             seconds=time.perf_counter() - start,
             error=error,
         )

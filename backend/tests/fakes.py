@@ -3,10 +3,12 @@
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
 from docqa.answering.service import AnswerService
+from docqa.answering.strategies import create_strategy
 from docqa.auth.service import AuthService
 from docqa.config import AnsweringSettings, AuthSettings
 from docqa.container import Container
@@ -245,11 +247,13 @@ class FakeEmbedder(Embedder):
 class FakeRetriever(Retriever):
     def __init__(self) -> None:
         self.hits: list[SearchHit] = []
+        # Other passages for some queries.
+        self.hits_for: dict[str, list[SearchHit]] = {}
         self.calls: list[tuple[uuid.UUID, str, int]] = []
 
     async def retrieve(self, owner_id: uuid.UUID, query: str, limit: int) -> Sequence[SearchHit]:
         self.calls.append((owner_id, query, limit))
-        return self.hits
+        return self.hits_for.get(query, self.hits)
 
 
 class InMemoryFileStorage(FileStorage):
@@ -281,7 +285,12 @@ class Fakes:
     """A container of fakes, with the parts that tests inspect kept in reach."""
 
     def __init__(
-        self, *, llm_up: bool = True, database_up: bool = True, registration_open: bool = True
+        self,
+        *,
+        llm_up: bool = True,
+        database_up: bool = True,
+        registration_open: bool = True,
+        search: Literal["single", "agentic"] = "single",
     ) -> None:
         self.documents = InMemoryDocumentRepository()
         self.storage = InMemoryFileStorage()
@@ -290,7 +299,7 @@ class Fakes:
         self.retriever = FakeRetriever()
         self.conversations = InMemoryConversationRepository()
         self.llm = FakeLLM(available=llm_up)
-        answering = AnsweringSettings(passages=3, history_turns=2)
+        answering = AnsweringSettings(search=search, passages=3, history_turns=2)
         auth_settings = AuthSettings(registration_open=registration_open, cookie_secure=False)
         self.container = Container(
             llm=self.llm,
@@ -301,7 +310,12 @@ class Fakes:
             ),
             retriever=self.retriever,
             conversations=self.conversations,
-            answers=AnswerService(self.conversations, self.retriever, self.llm, answering),
+            answers=AnswerService(
+                self.conversations,
+                create_strategy(answering, self.retriever, self.llm),
+                self.llm,
+                answering,
+            ),
             auth=AuthService(InMemoryUserRepository(), auth_settings),
             auth_settings=auth_settings,
         )

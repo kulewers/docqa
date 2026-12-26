@@ -15,7 +15,7 @@ Retrieval is written by hand on PostgreSQL with pgvector and BM25, without LangC
 - [x] 6. Hybrid search (keywords + vectors) and "I don't know"
 - [x] 7. Retrieval and answer evaluation
 - [x] 8. React interface
-- [ ] 9. Agentic retrieval: the model plans and repeats its own searches
+- [x] 9. Agentic retrieval: the model plans and repeats its own searches
 - [ ] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
 - [ ] 11. Metrics, logs and traces with the Grafana stack
 - [ ] 12. End-to-end tests and GitHub Actions CI/CD
@@ -87,14 +87,18 @@ it. The answer arrives as server-sent events:
 
 | Event | Content |
 |---|---|
+| `searching` | What the model searches for next. Often there is none. |
 | `start` | Whether the documents answer the question, and the cited passages. This is final. |
 | `text` | The next piece of the answer |
 | `done` | The complete answer, which is now stored |
 | `error` | The answer broke off, and nothing was stored |
 
 1. A follow-up such as "And how heavy is it?" is first rewritten into a question that stands alone.
-2. Search finds the passages, and the model must name its evidence before it writes the answer.
-3. Every citation needs an exact quote, and code checks that a supplied passage contains it. If no citation
+2. Search finds the first passages. The model reads them and may search again for what is missing: at most
+   two more rounds, with up to three searches each. It only chooses the words, never whose documents are
+   searched.
+3. The model must name its evidence before it writes the answer.
+4. Every citation needs an exact quote, and code checks that a supplied passage contains it. If no citation
    is left, the model's text is never shown, and the user reads that the documents have no answer.
 
 Deleting a document also removes its quotes from conversations. The answers, the file name and the page
@@ -107,11 +111,12 @@ works without the LLM.
 
 ## Quality
 
-`backend/evaluation` asks 60 questions about four public documents: 40 with an answer and 20 without one.
-Code does the scoring, without a second model. An answer is correct only if it cites a passage with the
-evidence and contains the expected facts. A question without an answer must be refused.
+`backend/evaluation` asks 76 questions about four public documents: 56 with an answer and 20 without one.
+Code does the scoring, without a second model. An answer is correct only if it cites passages with all of
+the evidence and contains the expected facts. A question without an answer must be refused.
 
-Is a passage with the answer among the best 6? (34 questions, without follow-ups)
+Is a passage with the answer among the best 6? (34 questions that need one passage, without
+follow-ups)
 
 | Search | Same words | Other words | Codes and numbers | All |
 |---|---|---|---|---|
@@ -119,13 +124,21 @@ Is a passage with the answer among the best 6? (34 questions, without follow-ups
 | Keywords | 8/8 | 8/14 | 12/12 | 28/34 |
 | Hybrid | 8/8 | 13/14 | 12/12 | 33/34 |
 
-Answers with a local 35B model, each question asked three times: 173 of 180 correct, and all 60 replies
-to questions without an answer were refusals. With so few questions, the true rate can differ by several
-percentage points.
+Does it help when the model may search again? Answers with a local 35B model, to the 38 questions that were
+not used to choose settings, three times each:
+
+| `DOCQA_ANSWERING_SEARCH` | One passage | Several passages | No answer | All | Typical time |
+|---|---|---|---|---|---|
+| `single` | 57/60 | 11/24 | 30/30 | 98/114 | 1.7 s |
+| `agentic` (default) | 59/60 | 18/24 | 30/30 | 107/114 | 4.6 s |
+
+The gain comes from four of the 38 questions; none became worse. With so few questions, the true rates can
+differ by many percentage points.
 
 ```sh
 uv run python -m evaluation search                 # needs Docker and the embedding model
 uv run python -m evaluation answers --repeat 3     # also needs the LLM
+uv run python -m evaluation answers --search single
 ```
 
 Half of the questions (`--split tune`) are for choosing settings. The other half (`--split check`) shows

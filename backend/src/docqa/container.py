@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from docqa.answering.service import AnswerService
+from docqa.answering.strategies import create_strategy
 from docqa.auth.service import AuthService
 from docqa.config import (
     AnsweringSettings,
@@ -92,7 +93,12 @@ async def open_container(
             ),
             retriever=retriever,
             conversations=conversations,
-            answers=AnswerService(conversations, retriever, llm, answering_settings),
+            answers=AnswerService(
+                conversations,
+                create_strategy(answering_settings, retriever, llm),
+                llm,
+                answering_settings,
+            ),
             auth=AuthService(PostgresUserRepository(database), auth_settings),
             auth_settings=auth_settings,
         )

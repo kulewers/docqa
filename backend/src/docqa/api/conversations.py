@@ -1,11 +1,12 @@
+import asyncio
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
@@ -106,7 +107,11 @@ class RunningAnswer:
 
 
 async def start_answer(
-    conversation_id: uuid.UUID, body: QuestionRequest, user: CurrentUser, answers: AnswersDep
+    conversation_id: uuid.UUID,
+    body: QuestionRequest,
+    user: CurrentUser,
+    answers: AnswersDep,
+    request: Request,
 ) -> AsyncIterator[RunningAnswer]:
     """Wait for the first event before the response starts.
 
@@ -115,10 +120,32 @@ async def start_answer(
     """
     async with aclosing(answers.ask(user.id, conversation_id, body.question)) as events:
         try:
-            first = await anext(events)
+            first = await _unless_disconnected(request, anext(events))
         except ConversationNotFoundError:
             raise HTTPException(404, NOT_FOUND) from None
         yield RunningAnswer(first, events)
+
+
+async def _unless_disconnected[T](request: Request, work: Awaitable[T]) -> T:
+    """Stop the work when the client leaves. FastAPI only notices that once a response is sent."""
+    task = asyncio.ensure_future(work)
+    gone = asyncio.create_task(_disconnected(request))
+    try:
+        await asyncio.wait([task, gone], return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            raise HTTPException(499, "The client closed the connection")
+        return task.result()
+    finally:
+        # Wait until both have really stopped, because the caller closes the generator next.
+        task.cancel()
+        gone.cancel()
+        await asyncio.wait([task, gone])
+
+
+async def _disconnected(request: Request) -> None:
+    # `request.is_disconnected()` does not work here: behind a middleware it always returns False.
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
 
 
 @router.post(

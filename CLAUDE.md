@@ -12,8 +12,10 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - **LLM hosting:** `self_hosted`, `tunnel` and `hosted` are all supported. They differ in how they treat
   failure.
 - **Stack:** Python 3.12 with uv, FastAPI, SQLAlchemy (async) with asyncpg, Alembic, PostgreSQL 17 with
-  pgvector and pg_textsearch (image in `database/`), Celery with Redis, structlog. Planned: React with
-  TypeScript, Traefik, the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
+  pgvector and pg_textsearch (image in `database/`), Celery with Redis, structlog. Interface: React with
+  TypeScript, Vite, Tailwind CSS, shadcn/ui and TanStack Query. Planned: Traefik, the Grafana stack, GitHub Actions, one VPS or EC2 instance with Docker Compose.
+- **One address:** the browser reaches the interface and `/api` on the same origin. Vite forwards `/api`
+  in development, and Traefik will do it in production. There are no CORS rules, on purpose.
 - **Accounts:** documents are private to their owner. Every repository method that serves a user takes
   `owner_id`. Logins are revocable tokens in an HttpOnly cookie, not JWTs.
 - **Embeddings:** `bge-small-en-v1.5` (English only, 384 dimensions) on ONNX Runtime.
@@ -41,6 +43,17 @@ and an honest "I don't know". The roadmap is the checklist in `README.md`.
 - `backend/evaluation/`: measures search and answers with `questions.toml`. Not part of the image.
 - `backend/tests/fakes.py`: in-memory versions of every dependency.
 
+## Code map (`frontend/src`)
+
+- `App.tsx`: cache settings, login gate, layout and routes. `pages/` has one file per page.
+- `api/`: `client.ts` sends requests, `queries.ts` has every query and mutation, `stream.ts` reads the
+  answer events. `schema.d.ts` is generated, so never edit it by hand.
+- `chat/answers.ts`: `AnswerStore` keeps running answers outside the pages, so changing the page does not
+  stop them. `chat/highlight.ts` marks quotes with the same tolerance as `answering/quotes.py`.
+- `chat/session.ts`: `switchUser` removes everything of the previous user.
+- `components/ui/`: added by `npx shadcn@latest add <name>`.
+- `test/api.ts`: the simulated API for tests.
+
 ## Commands
 
 Start the stack from the repository root: `docker compose up -d --build --wait`
@@ -57,6 +70,8 @@ uv run pytest -m live          # needs the LLM server
 uv run pytest -m stack         # needs the running compose stack and the LLM server
 ```
 
+And in `frontend`: `npm run check`, `npm test` and `npm run build`. Start it with `npm run dev`.
+
 These do not depend on each other, so run them in parallel. For `stack`, rebuild the stack first.
 A change is done when all of them pass.
 
@@ -70,6 +85,10 @@ A change is done when all of them pass.
   `tunnel` loses a slot.
 - After a change to chunking, search or prompts, run `uv run python -m evaluation` for `search` and
   `answers`. Choose settings with `--split tune` only, and use `--split check` once at the end.
+- After a change to the API, run `npm run api:types` in `frontend` with the stack running. The events of
+  the answer stream are not part of OpenAPI: change `frontend/src/api/types.ts` by hand.
+- After a change to `answering/quotes.py`, change `frontend/src/chat/highlight.ts` too.
+- Show uploaded text and answers as plain text, never as HTML.
 - Never commit `.env`. When a setting is added, update `.env.example`, and `compose.yaml` if the value
   differs inside Docker.
 - Check the installed version of a library instead of guessing its API, and do not silence mypy to get
@@ -78,6 +97,9 @@ A change is done when all of them pass.
 
 ## Known gaps
 
+- The interface runs only on the Vite development server until Traefik serves the build.
+- TypeScript stays at 6.0 until typescript-eslint supports 7.
+- The interface has no automated test in a real browser yet.
 - `tunnel` and `hosted` have only been tested with simulated servers.
 - FastAPI reads a whole upload before it checks the login. Traefik needs a request size limit, and rate
   limits for login and registration.

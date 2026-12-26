@@ -14,7 +14,7 @@ Retrieval is written by hand on PostgreSQL with pgvector and BM25, without LangC
 - [x] 5. Cited answers with streaming
 - [x] 6. Hybrid search (keywords + vectors) and "I don't know"
 - [x] 7. Retrieval and answer evaluation
-- [ ] 8. React interface
+- [x] 8. React interface
 - [ ] 9. Agentic retrieval: the model plans and repeats its own searches
 - [ ] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
 - [ ] 11. Metrics, logs and traces with the Grafana stack
@@ -35,6 +35,22 @@ Containers reach a model on this PC as `host.docker.internal`. Basalt refuses un
 add `"allowed-host": ["host.docker.internal"]` to the `server` part of its configuration.
 
 Open <http://localhost:8000/docs> for the API, or <http://localhost:8000/readyz> to check the LLM.
+
+## Run the interface
+
+Needs [Node.js](https://nodejs.org) 24.15 or newer, and the running backend.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open <http://localhost:5173>, create an account and upload a document. The development server forwards
+`/api` to the backend, so the browser sees a single address and the login cookie simply works. If the
+backend is elsewhere, set `DOCQA_API_URL`.
+
+The interface uses React, TypeScript, Tailwind CSS and [shadcn/ui](https://ui.shadcn.com).
 
 ## How an upload is processed
 
@@ -83,6 +99,8 @@ it. The answer arrives as server-sent events:
 
 Deleting a document also removes its quotes from conversations. The answers, the file name and the page
 stay.
+
+Closing the connection stops the model, also while it has not written anything yet.
 
 If the LLM fails before the first event, the response is a normal HTTP error (502, 503 or 504). Search
 works without the LLM.
@@ -136,4 +154,12 @@ uv run pytest -m stack         # the running compose stack; questions also need 
 uv run pytest -m evaluation    # search quality, needs Docker and the embedding model
 uv run pytest -m live          # calls the real LLM
 uv run ruff check . && uv run ruff format --check . && uv run mypy
+```
+
+And these in `frontend` after `npm ci`:
+
+```sh
+npm test                       # fast, with a simulated API
+npm run check                  # types, lint and formatting
+npm run build
 ```

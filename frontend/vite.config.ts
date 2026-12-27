@@ -10,5 +10,6 @@ export default defineConfig({
     // The browser sees one address, as in production, so the login cookie needs no cross-site rules.
     proxy: { "/api": process.env.DOCQA_API_URL ?? "http://127.0.0.1:8000" },
   },
-  test: { environment: "jsdom", setupFiles: "./src/test/setup.ts" },
+  // The files in e2e belong to Playwright.
+  test: { environment: "jsdom", setupFiles: "./src/test/setup.ts", include: ["src/**/*.test.*"] },
 });

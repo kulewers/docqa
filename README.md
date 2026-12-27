@@ -18,7 +18,7 @@ Retrieval is written by hand on PostgreSQL with pgvector and BM25, without LangC
 - [x] 9. Agentic retrieval: the model plans and repeats its own searches
 - [x] 10. Production stack with Traefik: HTTPS, request size limits, login rate limits
 - [x] 11. Metrics, logs and traces with the Grafana stack
-- [ ] 12. End-to-end tests and GitHub Actions CI/CD
+- [x] 12. End-to-end tests and GitHub Actions CI/CD
 - [ ] 13. Deployment to a VPS or EC2, backups, hardening
 - [ ] 14. LangChain and LlamaIndex as alternatives, chosen by configuration and compared
 
@@ -248,3 +248,37 @@ npm test                       # fast, with a simulated API
 npm run check                  # types, lint and formatting
 npm run build
 ```
+
+### In a real browser
+
+[Playwright](https://playwright.dev) uses the interface like a person: it creates an account, uploads a file,
+asks and checks the marked source. The tests run against the production images behind Traefik, in a stack of
+its own with throwaway data. A small program with fixed answers (`backend/tests/simulated_model.py`) takes
+the place of the language model, so no GPU is needed. It uses ports 80 and 443, so stop the production stack
+first.
+
+```sh
+docker compose --env-file deploy/e2e/e2e.env -f compose.prod.yaml -f compose.e2e.yaml up -d --build --wait
+cd frontend
+npx playwright install chromium firefox webkit     # once
+npm run e2e
+cd ..
+docker compose --env-file deploy/e2e/e2e.env -f compose.prod.yaml -f compose.e2e.yaml down --volumes
+```
+
+If a test fails, `npx playwright show-trace <trace.zip>` shows every step with pictures.
+
+## Continuous integration
+
+GitHub Actions checks every pull request and every commit on `main` (`.github/workflows/ci.yaml`):
+
+| Job | Checks |
+|---|---|
+| `backend` | Lint, types and unit tests |
+| `retrieval` | A real database, the real embedding model, and search quality |
+| `frontend` | Types, lint, tests and build |
+| `end-to-end` | The production images in a real browser, with the simulated model |
+| `publish` | Only on `main`, when all others pass: publishes the images |
+
+The images are `ghcr.io/kulewers/docqa-backend`, `docqa-frontend` and `docqa-database`, tagged `latest` and
+with the commit. The quality of answers is not checked there, because that needs a real language model.

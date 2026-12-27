@@ -1,0 +1,169 @@
+# Every pull request and every commit on main is checked. When everything passes on main, the images
+# are published. Nothing here needs a secret or a language model.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Jobs get read access only. The one that publishes asks for more.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer commit makes the check of a pull request pointless, but every commit on main is finished.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  E2E: docker compose --env-file deploy/e2e/e2e.env -f compose.prod.yaml -f compose.e2e.yaml
+
+# Actions are pinned to a commit, because a tag can be moved to other code.
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+  # Tests with a real database and the real embedding model.
+  retrieval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # The model and the documents are downloaded once. Their checksums are checked at every use.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            backend/data/models
+            backend/data/evaluation
+          key: data-${{ hashFiles('backend/src/docqa/embeddings/download.py', 'backend/evaluation/documents.py') }}
+      - run: uv run python src/docqa/embeddings/download.py data/models/bge-small-en-v1.5
+      - run: uv run pytest -m integration
+      - run: uv run pytest -m model
+      - run: uv run pytest -m evaluation
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+  # The production images behind Traefik, with a simulated language model.
+  end-to-end:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          load: true
+          set: |
+            backend.cache-from=type=gha,scope=backend
+            backend.cache-to=type=gha,scope=backend,mode=max
+            frontend.cache-from=type=gha,scope=frontend
+            frontend.cache-to=type=gha,scope=frontend,mode=max
+            database.cache-from=type=gha,scope=database
+            database.cache-to=type=gha,scope=database,mode=max
+      - run: $E2E up -d --no-build --wait
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium firefox webkit
+        working-directory: frontend
+      - run: npm run e2e
+        working-directory: frontend
+      # The rate limits count every test. A restart sets them back.
+      - run: $E2E restart traefik && $E2E up -d --no-build --wait
+      # The production tests use up the login limit on purpose, so they come last.
+      - run: uv run pytest -m stack && uv run pytest -m production
+        working-directory: backend
+        env:
+          DOCQA_STACK_URL: https://localhost
+      - if: failure()
+        run: $E2E logs --no-color > stack.log
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: end-to-end
+          path: |
+            stack.log
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+
+  publish:
+    needs: [backend, retrieval, frontend, end-to-end]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The layers come from the cache that the end-to-end job filled. Only a layer that is missing there
+      # is built again.
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          REGISTRY: ghcr.io/${{ github.repository_owner }}/
+          VERSION: ${{ github.sha }}
+        with:
+          source: .
+          push: true
+          set: |
+            backend.cache-from=type=gha,scope=backend
+            frontend.cache-from=type=gha,scope=frontend
+            database.cache-from=type=gha,scope=database

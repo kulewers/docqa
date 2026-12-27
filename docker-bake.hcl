@@ -1,5 +1,5 @@
-# Builds our three images: `docker buildx bake`. The pipeline uses it to share one cache between jobs
-# and to publish. The names without a registry are the ones that the Compose files use.
+# Builds our three images: `docker buildx bake -f docker-bake.hcl`. The pipeline uses it to share one
+# cache between jobs and to publish. The names without a registry are those in the Compose files.
 
 variable "REGISTRY" {
   default = ""

@@ -43,6 +43,8 @@ jobs:
   retrieval:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      DOCQA_EMBEDDING_MODEL_DIR: data/models/bge-small-en-v1.5
     defaults:
       run:
         working-directory: backend
@@ -96,6 +98,8 @@ jobs:
       - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
           source: .
+          # Otherwise it also reads compose.yaml, which needs a backend/.env.
+          files: docker-bake.hcl
           load: true
           set: |
             backend.cache-from=type=gha,scope=backend
@@ -162,6 +166,8 @@ jobs:
           VERSION: ${{ github.sha }}
         with:
           source: .
+          # Otherwise it also reads compose.yaml, which needs a backend/.env.
+          files: docker-bake.hcl
           push: true
           set: |
             backend.cache-from=type=gha,scope=backend

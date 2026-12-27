@@ -127,6 +127,8 @@ A change is done when all of them pass.
 - The dashboard is changed in `docqa.json`, not in Grafana. A renamed metric must be renamed there too.
 - The production tests use up the login limit. Restart Traefik before other tests use the same stack.
 - The prompts and `simulated_model.py` belong together: it reads the question and the passages from them.
+- CI has no `backend/.env`. A setting without a default must be set in `ci.yaml` too, or the tests pass only
+  on your PC.
 - GitHub Actions are pinned to a commit. Keep the version in the comment behind it correct.
 - Never commit `.env` or `.env.production`. When a setting is added, update both example files, and both
   Compose files if the value differs inside Docker.
